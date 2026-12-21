@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="LANDSADDA">
+  <rect width="64" height="64" rx="16" fill="#142B45" />
+  <path
+    d="M18 46V24l14-8 14 8v22"
+    fill="none"
+    stroke="#C49A55"
+    stroke-width="4"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <path
+    d="M27 46V35h10v11"
+    fill="none"
+    stroke="#FFFFFF"
+    stroke-width="3.5"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <path d="M15 46h34" stroke="#C49A55" stroke-width="4" stroke-linecap="round" />
+</svg>

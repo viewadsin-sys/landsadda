@@ -1,0 +1,40 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build output
+dist/
+build/
+coverage/
+*.tsbuildinfo
+.vite/
+
+# Environment files (never commit secrets)
+.env
+.env.*
+!.env.example
+
+# Logs
+*.log
+logs/
+pnpm-debug.log*
+
+# Local preview screenshots
+.preview/
+
+# Editors and OS
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# Prisma local artifacts
+apps/api/prisma/*.db
+apps/api/prisma/*.db-journal
+
+# WordPress runtime files (reserved for Sprint 7)
+apps/wordpress/wp-content/uploads/
+apps/wordpress/wp-content/cache/
+apps/wordpress/wp-content/plugins/akismet/
+apps/wordpress/wp-content/themes/twentytwenty*/

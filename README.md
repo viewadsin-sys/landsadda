@@ -1,0 +1,433 @@
+# LANDSADDA
+
+**Find. Compare. Invest.**
+
+LANDSADDA is a premium real estate discovery platform for Hyderabad and Telangana. This repository is a pnpm monorepo and currently contains **Sprint 1: Project Foundation and Configuration**.
+
+> Sprint 1 delivers a working base, not the full product. Authentication, property management, search, enquiries, dashboards, the full public website and WordPress integration are built in later sprints. See [Roadmap](#roadmap).
+
+---
+
+## What Sprint 1 includes
+
+- **Monorepo:** pnpm workspaces with `apps/web`, `apps/api`, `apps/wordpress` (reserved) and shared packages `packages/shared-types` and `packages/validation`.
+- **Web:** React 19, TypeScript, Vite, Tailwind CSS v4, React Router, TanStack Query and React Hook Form. The foundation page uses the LANDSADDA palette and shows a live platform status card.
+- **API:** Node.js, Express 5, TypeScript, versioned REST prefix (`/api/v1`), Zod-powered environment validation, structured logs, Helmet security headers, CORS allow-list, rate limiting, request ids and one error envelope.
+- **Database:** MySQL 8 with Prisma ORM 6. The initial schema defines 25 tables with enums, foreign keys, unique constraints, indexes, timestamps, soft deletion where useful, and `DECIMAL` for prices and area.
+- **Migration:** an initial SQL migration is committed and can be applied with `prisma migrate deploy`.
+- **Seed:** development-only reference data (roles, property types, locations, amenities, settings, home SEO) and an optional development super admin.
+- **Docker:** multi-stage Dockerfiles for the API and web app, and a `docker-compose.yml` with MySQL 8.4, Redis 7.4, the API and an Nginx web container that reverse-proxies `/api`.
+- **Health checks:** liveness and readiness endpoints, plus automated tests and live browser-to-API verification through the status card.
+- **Docs:** this README and [docs/api.md](docs/api.md).
+
+### Sprint 1 is not
+
+- A finished public website. The homepage is a branded foundation page; property pages, blog, login and other public routes arrive in Sprint 6 and 7.
+- An SSR/prerendered site yet. The web app is a Vite SPA now. The SSR/prerendering layer for SEO-friendly public pages is planned for Sprint 6, before launch.
+- Authentication, property CRUD, search, enquiries, admin/agent dashboards or WordPress integration.
+- Connected to Cloudinary. Environment variable names are reserved in `.env.example`.
+
+### Rendering strategy for public pages (Sprint 6)
+
+The product keeps React and React Router and adds a Vite SSR/prerender layer. Public routes (home, properties, locations, developers, blog) will render on the server with per-page meta titles, canonical URLs, Open Graph tags and JSON-LD. Next.js is not used.
+
+---
+
+## Repository layout
+
+```text
+.
+├── apps/
+│   ├── api/
+│   │   ├── prisma/
+│   │   │   ├── migrations/20261221000000_init/migration.sql
+│   │   │   ├── migrations/migration_lock.toml
+│   │   │   ├── schema.prisma
+│   │   │   └── seed.ts
+│   │   ├── src/
+│   │   │   ├── config/          app-info.ts, env.ts, logger.ts
+│   │   │   ├── lib/             prisma.ts, redis.ts
+│   │   │   ├── middleware/      error-handler.ts, rate-limit.ts, request-context.ts
+│   │   │   ├── modules/health/  routes, controller, service, repository, types
+│   │   │   ├── types/           express.d.ts
+│   │   │   ├── utils/           api-response.ts, app-error.ts, async-handler.ts
+│   │   │   ├── app.ts
+│   │   │   └── server.ts
+│   │   ├── tests/health.test.ts
+│   │   ├── Dockerfile
+│   │   ├── docker-entrypoint.sh
+│   │   └── package.json
+│   ├── web/
+│   │   ├── public/favicon.svg
+│   │   ├── src/
+│   │   │   ├── components/      brand/Logo, layout/SiteHeader, layout/SiteFooter
+│   │   │   ├── config/env.ts
+│   │   │   ├── features/health/ api, hooks, PlatformStatus component
+│   │   │   ├── lib/api-client.ts
+│   │   │   ├── pages/           HomePage.tsx, NotFoundPage.tsx
+│   │   │   ├── App.tsx, main.tsx, index.css
+│   │   ├── Dockerfile, nginx.conf, vite.config.ts, index.html
+│   │   └── package.json
+│   └── wordpress/README.md      reserved for Sprint 7
+├── packages/
+│   ├── shared-types/            API envelopes and health contracts
+│   └── validation/              shared Zod primitives (email, phone, slug, pagination, ids)
+├── docs/api.md
+├── docker-compose.yml
+├── .env.example
+├── package.json
+└── pnpm-workspace.yaml
+```
+
+Code is organised by feature/module. The API health module is the template for future modules: **routes → controller → service → repository**, with types and validation separate.
+
+### Request flow
+
+**Local development**
+
+```text
+Browser :3000  →  Vite dev server  →  /api/* proxy  →  Express API :4000  →  Prisma  →  MySQL :3306
+                                                         └───────────────  Redis :6379 (optional)
+```
+
+**Docker Compose**
+
+```text
+Browser :3000  →  web container (Nginx)
+                    ├── /*       → React build (SPA fallback)
+                    └── /api/*   → api container :4000  →  MySQL :3306 + Redis :6379
+```
+
+The browser always calls the API on the same origin. This avoids CORS in normal use and prepares the app for first-party cookies and CSRF protection.
+
+---
+
+## Prerequisites
+
+- **Node.js** 20 or newer (developed on Node 24).
+- **pnpm** 9.15.4 (pinned in `packageManager`). Enable it with `corepack enable`, or install it with `npm install -g pnpm@9.15.4`.
+- **MySQL 8** — easiest through Docker, or a local MySQL 8 server.
+- **Redis 7** — optional for local development; required by the Docker Compose stack.
+- **Docker Engine / Docker Desktop** with Compose v2 — needed for the full Docker workflow.
+
+---
+
+## Quick start: local development
+
+### 1. Install dependencies and create the environment file
+
+```bash
+corepack enable          # if pnpm is not already on your PATH
+cp .env.example .env      # Windows PowerShell: Copy-Item .env.example .env
+pnpm install
+```
+
+Edit `.env` and replace every `change-me` value — especially `MYSQL_PASSWORD`, `MYSQL_ROOT_PASSWORD`, `DATABASE_URL` (must use the same password) and `SEED_ADMIN_PASSWORD` (minimum 12 characters).
+
+`pnpm install` generates the Prisma client through the API package's `postinstall` hook and builds the shared packages.
+
+### 2. Start MySQL and Redis
+
+Using Docker (recommended):
+
+```bash
+docker compose up -d mysql redis
+```
+
+Or use your own MySQL 8 instance. Create the database and user:
+
+```sql
+CREATE DATABASE landsadda CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+CREATE USER 'landsadda'@'%' IDENTIFIED BY 'replace-with-the-password-from-your-env';
+GRANT ALL PRIVILEGES ON landsadda.* TO 'landsadda'@'%';
+FLUSH PRIVILEGES;
+```
+
+Make sure `DATABASE_URL` in `.env` points to that database. If you are not running Redis, leave `REDIS_URL=` empty; the readiness check then reports Redis as `skipped`.
+
+### 3. Apply the database migration
+
+```bash
+pnpm db:migrate          # prisma migrate dev (local development)
+# or
+pnpm db:migrate:deploy   # applies committed migrations without prompting (CI/staging/production)
+```
+
+The committed migration is `apps/api/prisma/migrations/20261221000000_init/migration.sql` and creates all 25 tables.
+
+### 4. Seed development reference data (optional but recommended)
+
+```bash
+pnpm db:seed
+```
+
+This loads:
+
+- Roles: Super Admin, Admin, Manager, Agent, User (with permission arrays).
+- Property categories/types: Open Plots, Villa Plots, Villas, Apartments, Commercial Properties, Agricultural Land.
+- Locations: India → Telangana → Hyderabad → Shadnagar → Rameshwaram, Kadthal; plus Ibrahimpatnam and Ghatkesar.
+- 17 amenities, 7 public site settings, home SEO metadata with Organization structured data.
+- A development **Super Admin** when `SEED_ADMIN_EMAIL` and `SEED_ADMIN_PASSWORD` are set.
+
+The seed refuses to run when `NODE_ENV=production`. It does not load sample properties or fake listings.
+
+### 5. Start both apps
+
+```bash
+pnpm dev
+```
+
+- Website: [http://localhost:3000](http://localhost:3000)
+- API: [http://localhost:4000](http://localhost:4000)
+- Liveness: [http://localhost:4000/api/v1/health](http://localhost:4000/api/v1/health)
+- Readiness: [http://localhost:4000/api/v1/health/ready](http://localhost:4000/api/v1/health/ready)
+
+Open the website. The **Live platform status** card should show:
+
+- API — **Connected**
+- MySQL database — **Ready**
+- Redis cache — **Ready** (or **Not configured** when `REDIS_URL` is empty)
+
+Useful individual commands:
+
+```bash
+pnpm dev:api             # API only
+pnpm dev:web             # web only
+pnpm db:studio           # Prisma Studio
+pnpm db:validate         # validate Prisma schema
+pnpm db:generate         # regenerate Prisma client after schema edits
+```
+
+---
+
+## Docker Compose: full local stack
+
+```bash
+cp .env.example .env     # then edit secrets
+docker compose up --build -d
+docker compose ps
+```
+
+| Service | Container port | Host port (default) | Notes |
+| --- | --- | --- | --- |
+| `web` | 80 | 3000 | Nginx serves the React build and proxies `/api/` to `api:4000` |
+| `api` | 4000 | 4000 | Entrypoint runs `prisma migrate deploy`, then starts the API |
+| `mysql` | 3306 | 3306 | MySQL 8.4, data in the `mysql_data` volume |
+| `redis` | 6379 | 6379 | Redis 7.4 with AOF persistence, data in `redis_data` |
+
+Open [http://localhost:3000](http://localhost:3000). The web container proxies health checks to the API, so the status card should be fully green (API, MySQL, Redis all up).
+
+Seed the Docker database after the API is healthy:
+
+```bash
+docker compose exec -w /app/apps/api api ./node_modules/.bin/tsx prisma/seed.ts
+```
+
+The `api` service receives `SEED_ADMIN_*` from your root `.env`. Docker Compose uses development mode by default (`NODE_ENV` from `.env`); the seed is blocked if you set `NODE_ENV=production`.
+
+Useful commands:
+
+```bash
+docker compose logs -f api          # API logs
+docker compose logs -f web          # Nginx logs
+docker compose down                 # stop, keep database volumes
+docker compose down -v              # stop and delete database + Redis volumes
+```
+
+> The Dockerfiles and Compose file were written for this sprint but could not be executed in the build environment (no Docker daemon available there). Run the commands above on a machine with Docker and check `docker compose ps` and the readiness endpoint before relying on them.
+
+---
+
+## Environment variables
+
+All secrets live in the root `.env` (git-ignored). `.env.example` is the template. The API reads the root `.env` in local development; Docker injects variables directly.
+
+| Variable | Default / example | Used by | Purpose |
+| --- | --- | --- | --- |
+| `NODE_ENV` | `development` | API, seed | `development`, `test` or `production`. |
+| `LOG_LEVEL` | `debug` | API | Pino log level: `fatal` … `trace`, or `silent`. |
+| `API_PORT` | `4000` | API, Compose | Port the Express server listens on. |
+| `API_PREFIX` | `/api/v1` | API | Versioned route prefix; must match `/api/vN`. |
+| `CORS_ORIGINS` | `http://localhost:3000` | API | Comma-separated browser origins allowed to call the API directly. |
+| `RATE_LIMIT_WINDOW_MS` | `900000` | API | Rate-limit window in milliseconds. |
+| `RATE_LIMIT_MAX` | `300` | API | Maximum API requests per IP per window. |
+| `WEB_PORT` | `3000` | Vite, Compose | Vite dev/preview port and host port for the web container. |
+| `VITE_API_BASE_URL` | `/api/v1` | Web | Base path the browser uses for API calls. Keep same-origin in production. |
+| `VITE_API_PROXY_TARGET` | `http://localhost:4000` | Vite dev server | Where `/api` is proxied during `pnpm dev`. |
+| `MYSQL_DATABASE` | `landsadda` | MySQL, Compose | Database name. |
+| `MYSQL_USER` | `landsadda` | MySQL, Compose | Application database user. |
+| `MYSQL_PASSWORD` | change me | MySQL, Compose | Application database password. |
+| `MYSQL_ROOT_PASSWORD` | change me | MySQL container | Root password for the local MySQL container. |
+| `MYSQL_PORT` | `3306` | Compose | Host port mapped to MySQL. |
+| `DATABASE_URL` | `mysql://landsadda:…@localhost:3306/landsadda` | Prisma, API | Connection string for local (non-Compose) API runs. Compose builds its own URL with host `mysql`. |
+| `REDIS_PORT` | `6379` | Compose | Host port mapped to Redis. |
+| `REDIS_URL` | `redis://localhost:6379` | API | Leave empty to skip Redis. Compose sets `redis://redis:6379`. |
+| `SEED_ADMIN_NAME` | `Landsadda Admin` | Seed | Display name for the development super admin. |
+| `SEED_ADMIN_EMAIL` | `admin@landsadda.local` | Seed | Login email for the development super admin. |
+| `SEED_ADMIN_PASSWORD` | change me | Seed | Minimum 12 characters. Never use this account or password in production. |
+
+Reserved for later sprints (commented out in `.env.example`): `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`, Cloudinary keys and `WORDPRESS_API_URL`.
+
+> If your database password contains URL-reserved characters (`@`, `:`, `/`, `#`, `%`), percent-encode them in `DATABASE_URL`, or use a local password made of letters, numbers and safe symbols.
+
+---
+
+## Database
+
+The Prisma schema is at `apps/api/prisma/schema.prisma`. MySQL table and column names are snake_case via `@@map` / `@map`; Prisma models and TypeScript fields are camelCase.
+
+### Tables (25)
+
+| Group | Tables |
+| --- | --- |
+| Identity and access | `users`, `roles`, `user_roles`, `refresh_tokens`, `otp_verifications` |
+| Property taxonomy and places | `property_types`, `locations`, `developers` |
+| Properties | `properties`, `property_images`, `property_documents`, `property_specifications`, `amenities`, `property_amenities` |
+| Enquiries and leads | `enquiries`, `leads`, `enquiry_activities` |
+| Engagement | `favorites`, `property_views`, `saved_searches`, `notifications` |
+| CMS, SEO and settings | `seo_metadata`, `banners`, `site_settings` |
+| Security and auditing | `audit_logs` |
+
+### Design decisions
+
+- **UUID primary keys** (`CHAR(36)`) for domain records; join tables use composite primary keys (`user_roles`, `property_amenities`, `favorites`).
+- **Money and area are `DECIMAL`**, never float: `price` and `pricePerSqYard` are `DECIMAL(14,2)`; `area` is `DECIMAL(14,2)`; coordinates are `DECIMAL(10,7)`.
+- **Soft deletion** via `deletedAt` on `users`, `properties`, `locations` and `developers`. List queries in later sprints must filter `deletedAt: null`.
+- **Property workflow** is modelled in `PropertyStatus`: `DRAFT` → `PENDING_APPROVAL` → `APPROVED` / `REJECTED` → `PUBLISHED` → `SOLD` / `RENTED`; `ARCHIVED` is available for retired records.
+- **Category mirror:** `properties.category` mirrors `property_types.category` for direct filtering. Property services must keep the pair in sync.
+- **Hierarchy:** `locations.parentId` is a self-referencing foreign key. Deleting a parent with children is restricted.
+- **Enquiry vs lead:** an `Enquiry` records the visitor's message and source; its `Lead` (one-to-one) carries assignment, priority, status and follow-up `EnquiryActivity` records. Lead statuses match the brief: `NEW`, `CONTACTED`, `FOLLOW_UP`, `INTERESTED`, `CONVERTED`, `CLOSED`.
+- **SEO metadata** is polymorphic (`entityType` + optional `entityId` + unique `entityType` + `slug`), so homepage, property, location, developer, page and blog records share one table. Blog SEO is later stored/read through WordPress. `entityId` is a soft reference because one table serves several entity types.
+- **Private documents:** `property_documents.isPublic` defaults to `false`. Legal documents must never be exposed by public endpoints.
+- **Refresh tokens** are stored as hashes with a `familyId`, expiry and revocation timestamp; the refresh rotation logic arrives in Sprint 2.
+- **Indexes** cover foreign keys, publication/filter combinations, slugs, statuses, `deletedAt` and timestamps used for ordering.
+
+### Migrations and seed
+
+```bash
+pnpm db:migrate            # create/apply migrations in development
+pnpm db:migrate:deploy     # apply committed migrations in CI/staging/production
+pnpm db:validate           # validate schema.prisma
+pnpm db:seed               # development reference data + admin
+pnpm db:studio             # browse data
+```
+
+The initial migration was generated from the schema with `prisma migrate diff` and is committed, so a fresh environment can apply it without creating a new migration. After changing `schema.prisma`, run `pnpm db:migrate -- --name <change_name>` (or `pnpm --filter @landsadda/api exec dotenv -e ../../.env -- prisma migrate dev --name <change_name>`) and commit the new migration.
+
+WordPress will use a **separate** database in Sprint 7; no WordPress tables are added to this schema.
+
+---
+
+## API
+
+Base URL: `http://localhost:4000/api/v1` locally, `https://api.landsadda.com/api/v1` in the target production setup.
+
+Full endpoint and envelope documentation: **[docs/api.md](docs/api.md)**.
+
+Summary of live endpoints:
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` | `/api/v1/health` (alias `/health`) | Liveness — API process only, no dependency calls. |
+| `GET` | `/api/v1/health/ready` (alias `/health/ready`) | Readiness — checks MySQL and (when configured) Redis. Returns `503` when not ready. |
+| `GET` | `/` | Unversioned service discovery document. |
+
+Quick checks:
+
+```bash
+curl -s http://localhost:4000/api/v1/health
+curl -i http://localhost:4000/api/v1/health/ready
+curl -s http://localhost:3000/api/v1/health     # through the Vite proxy while pnpm dev runs
+```
+
+The API always returns `{ success, data, meta }` or `{ success, error, meta }` (the readiness `503` keeps its `data` so monitors can see which dependency failed). Every response carries `X-Request-Id`.
+
+---
+
+## Verification and tests
+
+Run the focused checks for this sprint:
+
+```bash
+pnpm typecheck      # packages + API + web
+pnpm test           # API unit/HTTP tests (Vitest + supertest)
+pnpm build          # packages + API tsc build + web production build
+pnpm db:validate    # Prisma schema validation
+```
+
+The API test suite covers:
+
+- liveness envelope and metadata,
+- request-id acceptance and rejection of unsafe values,
+- unversioned health alias,
+- readiness `200` when MySQL is up and Redis is skipped,
+- readiness `503` when MySQL is down,
+- readiness `503` when configured Redis is down,
+- `404` failure envelope for unknown routes,
+- `400 INVALID_JSON` for malformed JSON,
+- default wiring of the health router,
+- the health service's `skipped` Redis handling.
+
+### Manual end-to-end check (needs MySQL and Redis)
+
+1. Start MySQL and Redis, apply migrations and seed.
+2. Run `pnpm dev`.
+3. Open [http://localhost:3000](http://localhost:3000).
+4. Confirm the **Live platform status** card shows API **Connected**, MySQL **Ready** and Redis **Ready** (or **Not configured** when `REDIS_URL` is empty).
+5. Stop the API process and press **Refresh status**; the card should show API **Offline** and the other two as **Not checked**.
+6. Restart the API and refresh again.
+
+If the web app loads but the card says the API is offline, verify that `pnpm dev:api` is running on the port in `VITE_API_PROXY_TARGET`.
+
+---
+
+## Troubleshooting
+
+| Symptom | Check |
+| --- | --- |
+| Status card shows API **Offline** | Is the API running? Does `curl http://localhost:4000/api/v1/health` work? Does `VITE_API_PROXY_TARGET` match the API port? |
+| Status card shows MySQL **Unavailable** | Is MySQL running and healthy? Does `DATABASE_URL` use the right user, password, host and database? Did `pnpm db:migrate` succeed? |
+| Status card shows Redis **Unavailable** | Is Redis running at `REDIS_URL`? For local API-only work, set `REDIS_URL=` to skip it. |
+| `prisma migrate dev` cannot connect | Start MySQL first, or run `docker compose up -d mysql`; confirm the host port is not already in use. |
+| Seed exits with `NODE_ENV=production` error | The seed is development-only. Use a non-production environment. |
+| `EADDRINUSE` on port 3000 or 4000 | Change `WEB_PORT` or `API_PORT` in `.env`; if you change the API port, also update `VITE_API_PROXY_TARGET`. |
+| Browser CORS error | The normal local/Docker flows use the same-origin proxy. If calling the API directly from another origin, add it to `CORS_ORIGINS`. |
+| `pnpm: command not found` | Run `corepack enable`, or install pnpm 9.15.4 globally. |
+
+Logs are structured JSON from Pino. Set `LOG_LEVEL=debug` for more detail and `LOG_LEVEL=silent` to quiet test runs.
+
+---
+
+## Roadmap
+
+| Sprint | Scope | Main deliverables |
+| --- | --- | --- |
+| **1 (done)** | Project foundation and configuration | Monorepo, React + Tailwind + Router + Query + Hook Form, Express + TypeScript, MySQL + Prisma schema and migration, Docker, health checks, tests, docs. |
+| **2** | Authentication and user management | Register, login, logout, refresh-token rotation, password hashing, OTP/password reset, roles and permissions, profile endpoints, audit logs. |
+| **3** | Property management backend | Property CRUD, validation, approval workflow, image/document upload via Cloudinary, specifications, amenities, archive, publish, sold/rented, user favorites and saved searches. |
+| **4** | Locations, search and filters | Hierarchical location CRUD, unique SEO-friendly location pages, advanced property filters, sorting, pagination, autocomplete, shareable search URLs. |
+| **5** | Enquiries and lead management | Enquiry form API, spam protection, lead creation and assignment, agent follow-ups, status tracking, notifications, admin and agent APIs. |
+| **6** | Public React frontend | Full homepage, all property and location pages, developer pages, comparison, blog pages, auth pages, policies, SSR/prerendering, sitemap, robots, structured data. |
+| **7** | Admin dashboard and WordPress | `/admin/` analytics and all management modules, agent dashboard, headless WordPress at `cms.landsadda.com` feeding `landsadda.com/blog/`, SEO settings. |
+| **8** | Testing, optimisation and deployment | End-to-end and integration tests, performance and accessibility passes, production Compose/Nginx, HTTPS, backups, monitoring, launch checklist. |
+
+---
+
+## Security notes for the current sprint
+
+- Secrets are read from environment variables; `.env` is git-ignored and no real credentials are in the repository.
+- Helmet sets security headers; `x-powered-by` is disabled.
+- CORS uses an explicit allow-list; unknown origins receive `403 CORS_ORIGIN_DENIED`.
+- Input bodies are capped at 1 MB and malformed JSON is rejected with `400 INVALID_JSON`.
+- API rate limiting is enabled; stricter limits for auth endpoints will be added in Sprint 2.
+- Request ids are sanitised before being echoed to prevent header/log injection.
+- Errors do not expose stack traces or database internals in production.
+- Logs redact authorization headers, cookies, passwords and tokens.
+- The seed script refuses to run in production and requires a 12+ character admin password.
+- Not yet implemented (later sprints): JWT auth, refresh-token rotation, password hashing for real users, CSRF protection for cookie-based sessions, secure upload validation, HTTPS termination, backup automation.
+
+---
+
+## License
+
+Private and proprietary. © LANDSADDA.
