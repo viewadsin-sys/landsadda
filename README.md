@@ -2,9 +2,9 @@
 
 **Find. Compare. Invest.**
 
-LANDSADDA is a premium real estate discovery platform for Hyderabad and Telangana. This repository is a pnpm monorepo and currently contains **Sprint 1: Project Foundation and Configuration**.
+LANDSADDA is a premium real estate discovery platform for Hyderabad and Telangana. This repository is a pnpm monorepo and currently contains **Sprint 1: Project Foundation and Configuration** and **Sprint 2: Authentication and User Management** (core).
 
-> Sprint 1 delivers a working base, not the full product. Authentication, property management, search, enquiries, dashboards, the full public website and WordPress integration are built in later sprints. See [Roadmap](#roadmap).
+> Sprints 1–2 deliver a working base and secure identity layer, not the full product. OTP and password recovery, property management, search, enquiries, dashboards, the full public website and WordPress integration are built in later sprints. See [Roadmap](#roadmap).
 
 ---
 
@@ -19,6 +19,18 @@ LANDSADDA is a premium real estate discovery platform for Hyderabad and Telangan
 - **Docker:** multi-stage Dockerfiles for the API and web app, and a `docker-compose.yml` with MySQL 8.4, Redis 7.4, the API and an Nginx web container that reverse-proxies `/api`.
 - **Health checks:** liveness and readiness endpoints, plus automated tests and live browser-to-API verification through the status card.
 - **Docs:** this README and [docs/api.md](docs/api.md).
+
+### Sprint 2 (core) adds
+
+- **Registration and login:** `POST /api/v1/auth/register` and `POST /api/v1/auth/login` with Zod validation, bcrypt password hashing (`BCRYPT_ROUNDS`, default 12) and a stricter auth rate limit.
+- **Sessions:** short-lived JWT access tokens (HS256, default 15 minutes) plus opaque refresh tokens stored only as HMAC hashes.
+- **Refresh-token rotation and reuse detection:** each refresh revokes the old token and issues a new one in the same family. Reusing a revoked token revokes the whole family. Logout closes the family.
+- **Roles and permissions:** RBAC middleware (`authenticate`, `requirePermission`), permissions loaded from the database on every request, `GET /api/v1/auth/me` and Super Admin `GET /api/v1/roles`.
+- **Profile:** `GET /api/v1/users/me`, `PATCH /api/v1/users/me` (with agent-only fields) and `PUT /api/v1/users/me/password` (revokes all sessions).
+- **Audit logs:** register, login, logout, refresh-token reuse, profile update and password change are written to `audit_logs`.
+- **Tests:** 19 new HTTP tests using an in-memory identity repository; full suite is 29 tests.
+
+Not in this increment: OTP verification, forgot/reset password, email or SMS delivery, CSRF cookies for browser sessions, and admin user management screens. Forgot/reset password and OTP land in the next auth increment.
 
 ### Sprint 1 is not
 
@@ -251,6 +263,8 @@ All secrets live in the root `.env` (git-ignored). `.env.example` is the templat
 | `CORS_ORIGINS` | `http://localhost:3000` | API | Comma-separated browser origins allowed to call the API directly. |
 | `RATE_LIMIT_WINDOW_MS` | `900000` | API | Rate-limit window in milliseconds. |
 | `RATE_LIMIT_MAX` | `300` | API | Maximum API requests per IP per window. |
+| `AUTH_RATE_LIMIT_WINDOW_MS` | `900000` | API | Window for the stricter auth rate limit in milliseconds. |
+| `AUTH_RATE_LIMIT_MAX` | `20` | API | Maximum requests per IP per window for register, login, refresh and logout. |
 | `WEB_PORT` | `3000` | Vite, Compose | Vite dev/preview port and host port for the web container. |
 | `VITE_API_BASE_URL` | `/api/v1` | Web | Base path the browser uses for API calls. Keep same-origin in production. |
 | `VITE_API_PROXY_TARGET` | `http://localhost:4000` | Vite dev server | Where `/api` is proxied during `pnpm dev`. |
@@ -262,11 +276,16 @@ All secrets live in the root `.env` (git-ignored). `.env.example` is the templat
 | `DATABASE_URL` | `mysql://landsadda:…@localhost:3306/landsadda` | Prisma, API | Connection string for local (non-Compose) API runs. Compose builds its own URL with host `mysql`. |
 | `REDIS_PORT` | `6379` | Compose | Host port mapped to Redis. |
 | `REDIS_URL` | `redis://localhost:6379` | API | Leave empty to skip Redis. Compose sets `redis://redis:6379`. |
+| `JWT_ACCESS_SECRET` | change me | API | HS256 key for access tokens. Minimum 32 characters. Generate with `openssl rand -hex 32`. |
+| `JWT_REFRESH_SECRET` | change me | API | Key used to hash refresh tokens before storage. Minimum 32 characters. |
+| `JWT_ACCESS_TTL_SECONDS` | `900` | API | Access-token lifetime in seconds (60–86400). |
+| `JWT_REFRESH_TTL_DAYS` | `30` | API | Refresh-token lifetime in days (1–365). |
+| `BCRYPT_ROUNDS` | `12` | API | bcrypt cost factor (4–15). Tests use 4 for speed. |
 | `SEED_ADMIN_NAME` | `Landsadda Admin` | Seed | Display name for the development super admin. |
 | `SEED_ADMIN_EMAIL` | `admin@landsadda.local` | Seed | Login email for the development super admin. |
 | `SEED_ADMIN_PASSWORD` | change me | Seed | Minimum 12 characters. Never use this account or password in production. |
 
-Reserved for later sprints (commented out in `.env.example`): `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`, Cloudinary keys and `WORDPRESS_API_URL`.
+Reserved for later sprints (commented out in `.env.example`): Cloudinary keys and `WORDPRESS_API_URL`.
 
 > If your database password contains URL-reserved characters (`@`, `:`, `/`, `#`, `%`), percent-encode them in `DATABASE_URL`, or use a local password made of letters, numbers and safe symbols.
 
@@ -331,6 +350,15 @@ Summary of live endpoints:
 | `GET` | `/api/v1/health` (alias `/health`) | Liveness — API process only, no dependency calls. |
 | `GET` | `/api/v1/health/ready` (alias `/health/ready`) | Readiness — checks MySQL and (when configured) Redis. Returns `503` when not ready. |
 | `GET` | `/` | Unversioned service discovery document. |
+| `POST` | `/api/v1/auth/register` | Create a user account with the `user` role and start a session. |
+| `POST` | `/api/v1/auth/login` | Sign in and receive an access token and refresh token. |
+| `POST` | `/api/v1/auth/refresh` | Rotate the refresh token and receive a new token pair. |
+| `POST` | `/api/v1/auth/logout` | Revoke the refresh-token family. Idempotent. |
+| `GET` | `/api/v1/auth/me` | Current user with roles and permissions. Requires a Bearer access token. |
+| `GET` | `/api/v1/roles` | List roles and permissions. Requires the `roles.manage` permission. |
+| `GET` | `/api/v1/users/me` | Read the current profile. Requires `profile.read`. |
+| `PATCH` | `/api/v1/users/me` | Update the current profile. Requires `profile.update`. |
+| `PUT` | `/api/v1/users/me/password` | Change the password and revoke all sessions. Requires `profile.update`. |
 
 Quick checks:
 
@@ -368,6 +396,8 @@ The API test suite covers:
 - default wiring of the health router,
 - the health service's `skipped` Redis handling.
 
+The Sprint 2 auth suite (`apps/api/tests/auth.test.ts`) runs the real auth service and HTTP routes against an in-memory repository. It covers register, duplicate email and phone, validation errors, login success, wrong password and unknown email, suspended login, refresh rotation, reuse detection and family revocation, unknown and expired refresh tokens, logout idempotency, Bearer token checks, expired access tokens, suspended-account access checks, profile read and update, agent-field restrictions, password change and session revocation, and role permission enforcement for `GET /roles`. No MySQL instance is needed to run these tests.
+
 ### Manual end-to-end check (needs MySQL and Redis)
 
 1. Start MySQL and Redis, apply migrations and seed.
@@ -403,7 +433,7 @@ Logs are structured JSON from Pino. Set `LOG_LEVEL=debug` for more detail and `L
 | Sprint | Scope | Main deliverables |
 | --- | --- | --- |
 | **1 (done)** | Project foundation and configuration | Monorepo, React + Tailwind + Router + Query + Hook Form, Express + TypeScript, MySQL + Prisma schema and migration, Docker, health checks, tests, docs. |
-| **2** | Authentication and user management | Register, login, logout, refresh-token rotation, password hashing, OTP/password reset, roles and permissions, profile endpoints, audit logs. |
+| **2 (core done)** | Authentication and user management | Register, login, logout, refresh-token rotation, password hashing, roles and permissions, profile endpoints, audit logs. Remaining: OTP verification and forgot/reset password. |
 | **3** | Property management backend | Property CRUD, validation, approval workflow, image/document upload via Cloudinary, specifications, amenities, archive, publish, sold/rented, user favorites and saved searches. |
 | **4** | Locations, search and filters | Hierarchical location CRUD, unique SEO-friendly location pages, advanced property filters, sorting, pagination, autocomplete, shareable search URLs. |
 | **5** | Enquiries and lead management | Enquiry form API, spam protection, lead creation and assignment, agent follow-ups, status tracking, notifications, admin and agent APIs. |
@@ -419,12 +449,17 @@ Logs are structured JSON from Pino. Set `LOG_LEVEL=debug` for more detail and `L
 - Helmet sets security headers; `x-powered-by` is disabled.
 - CORS uses an explicit allow-list; unknown origins receive `403 CORS_ORIGIN_DENIED`.
 - Input bodies are capped at 1 MB and malformed JSON is rejected with `400 INVALID_JSON`.
-- API rate limiting is enabled; stricter limits for auth endpoints will be added in Sprint 2.
+- API rate limiting is enabled, with a stricter limit on register, login, refresh and logout.
+- Passwords are hashed with bcrypt; response bodies never include hashes, refresh tokens or JWT secrets.
+- Access tokens are short-lived HS256 JWTs. Refresh tokens are random, stored only as HMAC-SHA256 hashes and rotated on every use; reuse revokes the whole token family.
+- Login uses a dummy hash comparison for unknown emails to keep response times similar.
+- Role permissions are reloaded on each request, so suspension and role changes take effect immediately.
+- Audit logs record auth and profile events without sensitive values.
 - Request ids are sanitised before being echoed to prevent header/log injection.
 - Errors do not expose stack traces or database internals in production.
 - Logs redact authorization headers, cookies, passwords and tokens.
 - The seed script refuses to run in production and requires a 12+ character admin password.
-- Not yet implemented (later sprints): JWT auth, refresh-token rotation, password hashing for real users, CSRF protection for cookie-based sessions, secure upload validation, HTTPS termination, backup automation.
+- Not yet implemented (later sprints): OTP and password reset, CSRF protection for cookie-based sessions, secure upload validation, HTTPS termination, backup automation.
 
 ---
 

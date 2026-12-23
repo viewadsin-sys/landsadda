@@ -3,18 +3,40 @@ import express, { type Express } from 'express';
 import helmet from 'helmet';
 import { SERVICE_NAME, SERVICE_VERSION } from './config/app-info';
 import { env } from './config/env';
+import { prisma } from './lib/prisma';
+import { createAuthenticate } from './middleware/authenticate';
 import { errorHandler, notFoundHandler } from './middleware/error-handler';
-import { apiRateLimiter } from './middleware/rate-limit';
+import { apiRateLimiter, createAuthRateLimiter } from './middleware/rate-limit';
 import { requestContext, requestLogger } from './middleware/request-context';
+import { createPrismaAuthRepository } from './modules/auth/auth.repository';
+import { createAuthRouter } from './modules/auth/auth.routes';
+import { createAuthService } from './modules/auth/auth.service';
+import type { AuthService } from './modules/auth/auth.types';
 import { createHealthRouter } from './modules/health/health.routes';
 import { healthService } from './modules/health/health.service';
 import type { HealthService } from './modules/health/health.types';
+import { createRolesRouter } from './modules/roles/roles.routes';
+import { createUsersRouter } from './modules/users/users.routes';
 import { AppError } from './utils/app-error';
 import { sendSuccess } from './utils/api-response';
 
 export interface CreateAppOptions {
   /** Override health checks in tests. */
   healthService?: HealthService;
+  /** Override the identity service in tests. */
+  authService?: AuthService;
+}
+
+/** Builds the default identity service wired to MySQL through Prisma. */
+function buildDefaultAuthService(): AuthService {
+  return createAuthService({
+    repository: createPrismaAuthRepository(prisma),
+    accessSecret: env.JWT_ACCESS_SECRET,
+    refreshSecret: env.JWT_REFRESH_SECRET,
+    accessTtlSeconds: env.JWT_ACCESS_TTL_SECONDS,
+    refreshTtlDays: env.JWT_REFRESH_TTL_DAYS,
+    bcryptRounds: env.BCRYPT_ROUNDS,
+  });
 }
 
 /**
@@ -61,11 +83,20 @@ export function createApp(options: CreateAppOptions = {}): Express {
   app.use('/api', apiRateLimiter);
 
   const healthRouter = createHealthRouter(options.healthService ?? healthService);
+  const authService = options.authService ?? buildDefaultAuthService();
+  const authenticate = createAuthenticate(authService);
 
   // Versioned public health endpoints.
   app.use(`${env.API_PREFIX}/health`, healthRouter);
   // Stable unversioned aliases for load balancers and container health checks.
   app.use('/health', healthRouter);
+
+  app.use(
+    `${env.API_PREFIX}/auth`,
+    createAuthRouter(authService, { authenticate, rateLimiter: createAuthRateLimiter() }),
+  );
+  app.use(`${env.API_PREFIX}/users`, createUsersRouter(authService, { authenticate }));
+  app.use(`${env.API_PREFIX}/roles`, createRolesRouter(authService, { authenticate }));
 
   app.get('/', (_req, res) => {
     sendSuccess(res, {

@@ -1,6 +1,23 @@
 import { Prisma } from '@prisma/client';
 import type { ErrorRequestHandler, RequestHandler } from 'express';
 import { ZodError } from 'zod';
+
+/**
+ * Schemas live in @landsadda/validation, which can resolve its own zod copy in
+ * a pnpm workspace, so a cross-package ZodError may fail `instanceof`. Detect
+ * both the class and the shape.
+ */
+function isZodError(error: unknown): error is ZodError {
+  if (error instanceof ZodError) {
+    return true;
+  }
+
+  return (
+    error instanceof Error &&
+    error.name === 'ZodError' &&
+    Array.isArray((error as { issues?: unknown }).issues)
+  );
+}
 import type { ApiFailure } from '@landsadda/shared-types';
 import { env } from '../config/env';
 import { logger } from '../config/logger';
@@ -55,7 +72,7 @@ export const errorHandler: ErrorRequestHandler = (error, req, res, next) => {
     return;
   }
 
-  if (error instanceof ZodError) {
+  if (isZodError(error)) {
     const details = error.issues.map((issue) => ({
       path: issue.path.join('.'),
       message: issue.message,

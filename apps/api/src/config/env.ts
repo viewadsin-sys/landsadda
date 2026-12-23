@@ -28,6 +28,11 @@ loadLocalEnvFiles();
 const emptyToUndefined = (value: unknown): unknown =>
   typeof value === 'string' && value.trim() === '' ? undefined : value;
 
+const secretSchema = (name: string) =>
+  z
+    .string({ required_error: `${name} is required` })
+    .min(32, `${name} must contain at least 32 characters`);
+
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   API_PORT: z.coerce.number().int().min(1).max(65535).default(4000),
@@ -43,6 +48,13 @@ const envSchema = z.object({
     .default('info'),
   RATE_LIMIT_WINDOW_MS: z.coerce.number().int().min(1000).default(15 * 60 * 1000),
   RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(300),
+  AUTH_RATE_LIMIT_WINDOW_MS: z.coerce.number().int().min(1000).default(15 * 60 * 1000),
+  AUTH_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(20),
+  JWT_ACCESS_SECRET: secretSchema('JWT_ACCESS_SECRET'),
+  JWT_REFRESH_SECRET: secretSchema('JWT_REFRESH_SECRET'),
+  JWT_ACCESS_TTL_SECONDS: z.coerce.number().int().min(60).max(86_400).default(900),
+  JWT_REFRESH_TTL_DAYS: z.coerce.number().int().min(1).max(365).default(30),
+  BCRYPT_ROUNDS: z.coerce.number().int().min(4).max(15).default(12),
 });
 
 const parsed = envSchema.safeParse(process.env);
@@ -70,6 +82,13 @@ export const env = {
   LOG_LEVEL: raw.LOG_LEVEL,
   RATE_LIMIT_WINDOW_MS: raw.RATE_LIMIT_WINDOW_MS,
   RATE_LIMIT_MAX: raw.RATE_LIMIT_MAX,
+  AUTH_RATE_LIMIT_WINDOW_MS: raw.AUTH_RATE_LIMIT_WINDOW_MS,
+  AUTH_RATE_LIMIT_MAX: raw.AUTH_RATE_LIMIT_MAX,
+  JWT_ACCESS_SECRET: raw.JWT_ACCESS_SECRET,
+  JWT_REFRESH_SECRET: raw.JWT_REFRESH_SECRET,
+  JWT_ACCESS_TTL_SECONDS: raw.JWT_ACCESS_TTL_SECONDS,
+  JWT_REFRESH_TTL_DAYS: raw.JWT_REFRESH_TTL_DAYS,
+  BCRYPT_ROUNDS: raw.BCRYPT_ROUNDS,
 } as const;
 
 export type Env = typeof env;

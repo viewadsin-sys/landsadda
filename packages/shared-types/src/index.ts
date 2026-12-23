@@ -92,3 +92,69 @@ export interface PlatformHealthOverview {
   apiReachable: boolean;
   checkedAt: string;
 }
+
+/* -------------------------------------------------------------------------- */
+/*                              Authentication                                */
+/* -------------------------------------------------------------------------- */
+
+export type UserStatusValue = 'ACTIVE' | 'INACTIVE' | 'SUSPENDED' | 'PENDING_VERIFICATION';
+
+export interface AuthRoleSummary {
+  slug: string;
+  name: string;
+}
+
+/** Safe user view returned by auth and profile endpoints. Never contains secrets. */
+export interface AuthUser {
+  id: string;
+  name: string;
+  email: string;
+  phone: string | null;
+  status: UserStatusValue;
+  emailVerifiedAt: string | null;
+  phoneVerifiedAt: string | null;
+  avatarUrl: string | null;
+  bio: string | null;
+  agencyName: string | null;
+  agentTitle: string | null;
+  agentLicenseNumber: string | null;
+  agentSpecialties: string[] | null;
+  lastLoginAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  roles: AuthRoleSummary[];
+  /** Effective permission list. `*` means every permission. */
+  permissions: string[];
+}
+
+export interface AuthTokens {
+  accessToken: string;
+  refreshToken: string;
+  tokenType: 'Bearer';
+  /** Lifetime of the access token in seconds. */
+  accessTokenExpiresIn: number;
+  /** ISO timestamp when the refresh token stops working. */
+  refreshTokenExpiresAt: string;
+}
+
+export interface AuthSession {
+  user: AuthUser;
+  tokens: AuthTokens;
+}
+
+export interface LogoutResult {
+  loggedOut: boolean;
+}
+
+export interface PasswordChangeResult {
+  passwordChanged: boolean;
+}
+
+export interface RoleSummary {
+  id: string;
+  name: string;
+  slug: string;
+  description: string | null;
+  permissions: string[];
+  isSystem: boolean;
+}
