@@ -834,6 +834,11 @@ export function createAuthService(options: AuthServiceOptions): AuthService {
         );
       }
 
+      // Verify the code before checking account status. Suspended accounts get
+      // no reset codes, so an arbitrary code returns INVALID_OTP and cannot
+      // reveal that the account exists.
+      await verifyOtpRecord(account.email, 'EMAIL', 'PASSWORD_RESET', input.code);
+
       if (account.status !== 'ACTIVE') {
         throw new AppError(
           403,
@@ -841,8 +846,6 @@ export function createAuthService(options: AuthServiceOptions): AuthService {
           'This account is not active. Please contact support.',
         );
       }
-
-      await verifyOtpRecord(account.email, 'EMAIL', 'PASSWORD_RESET', input.code);
 
       const passwordHash = await bcrypt.hash(input.newPassword, bcryptRounds);
       const changedAt = now();

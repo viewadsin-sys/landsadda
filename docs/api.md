@@ -314,7 +314,7 @@ Checks the newest `PASSWORD_RESET` code, consumes it, replaces the password hash
 { "success": true, "data": { "passwordReset": true }, "meta": { "requestId": "…", "timestamp": "…" } }
 ```
 
-Errors: `400 INVALID_OTP`, `400 OTP_EXPIRED`, `429 OTP_ATTEMPTS_EXCEEDED`, `403 ACCOUNT_INACTIVE`, `422 VALIDATION_ERROR`. An unknown email returns `400 INVALID_OTP`, the same as a wrong code.
+Errors: `400 INVALID_OTP`, `400 OTP_EXPIRED`, `429 OTP_ATTEMPTS_EXCEEDED`, `403 ACCOUNT_INACTIVE`, `422 VALIDATION_ERROR`. The code is checked before account status. An unknown email or an inactive account with an arbitrary code both return `400 INVALID_OTP`, so the endpoint does not reveal account state.
 
 #### `POST /api/v1/auth/otp/request`
 

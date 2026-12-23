@@ -150,6 +150,19 @@ describe('password recovery', () => {
     expect(harness.repository.otps).toHaveLength(0);
   });
 
+  it('returns INVALID_OTP for a suspended account with an arbitrary code', async () => {
+    const registered = await registerUser(harness.app);
+    harness.repository.setUserStatus(registered.body.data.user.id, 'SUSPENDED');
+
+    const response = await request(harness.app)
+      .post('/api/v1/auth/reset-password')
+      .send({ email: 'asha@example.com', code: '123456', newPassword: NEW_PASSWORD });
+
+    expect(response.status).toBe(400);
+    expect(response.body.error.code).toBe('INVALID_OTP');
+    expect(response.body.success).toBe(false);
+  });
+
   it('hides devCode when exposeDevCodes is off but still delivers the code to the adapter', async () => {
     const hidden = buildHarness({ exposeDevCodes: false });
     await registerUser(hidden.app);
