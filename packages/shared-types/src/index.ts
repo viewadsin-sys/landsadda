@@ -192,3 +192,137 @@ export interface OtpVerifyResult {
 export interface PasswordResetResult {
   passwordReset: boolean;
 }
+
+/* -------------------------------------------------------------------------- */
+/*                                 Properties                                 */
+/* -------------------------------------------------------------------------- */
+
+export type PropertyCategoryValue =
+  | 'OPEN_PLOTS'
+  | 'VILLA_PLOTS'
+  | 'VILLAS'
+  | 'APARTMENTS'
+  | 'COMMERCIAL_PROPERTIES'
+  | 'AGRICULTURAL_LAND';
+
+export type ListingTypeValue = 'SALE' | 'RENT';
+
+export type PropertyStatusValue =
+  | 'DRAFT'
+  | 'PENDING_APPROVAL'
+  | 'APPROVED'
+  | 'REJECTED'
+  | 'PUBLISHED'
+  | 'SOLD'
+  | 'RENTED'
+  | 'ARCHIVED';
+
+export type AreaUnitValue = 'SQ_YARD' | 'SQ_FT' | 'SQ_METER' | 'ACRE' | 'HECTARE' | 'GUNTA';
+
+export type FacingValue =
+  | 'EAST'
+  | 'WEST'
+  | 'NORTH'
+  | 'SOUTH'
+  | 'NORTH_EAST'
+  | 'NORTH_WEST'
+  | 'SOUTH_EAST'
+  | 'SOUTH_WEST';
+
+export type ApprovalTypeValue = 'HMDA' | 'DTCP' | 'RERA' | 'OTHER' | 'NOT_SPECIFIED';
+
+export type PropertySortValue = 'newest' | 'price_asc' | 'price_desc' | 'area_asc' | 'area_desc';
+
+export interface PropertyTypeRef {
+  id: string;
+  name: string;
+  slug: string;
+}
+
+export interface LocationRef {
+  id: string;
+  name: string;
+  slug: string;
+}
+
+export interface DeveloperRef {
+  id: string;
+  name: string;
+  slug: string;
+}
+
+export interface PropertyImageSummary {
+  id: string;
+  url: string;
+  altText: string | null;
+  caption: string | null;
+  width: number | null;
+  height: number | null;
+  isPrimary: boolean;
+  sortOrder: number;
+}
+
+export interface PropertyAmenitySummary {
+  id: string;
+  name: string;
+  slug: string;
+  icon: string | null;
+}
+
+export interface PropertySpecificationSummary {
+  id: string;
+  name: string;
+  value: string;
+  sortOrder: number;
+}
+
+export interface PropertySummary {
+  id: string;
+  title: string;
+  slug: string;
+  category: PropertyCategoryValue;
+  listingType: ListingTypeValue;
+  status: PropertyStatusValue;
+  price: number;
+  pricePerSqYard: number | null;
+  area: number;
+  areaUnit: AreaUnitValue;
+  address: string;
+  propertyType: PropertyTypeRef;
+  location: LocationRef;
+  developer: DeveloperRef | null;
+  isFeatured: boolean;
+  primaryImage: PropertyImageSummary | null;
+  publishedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PropertyDetail extends PropertySummary {
+  description: string;
+  propertyTypeId: string;
+  locationId: string;
+  developerId: string | null;
+  latitude: number | null;
+  longitude: number | null;
+  facing: FacingValue | null;
+  approvalType: ApprovalTypeValue;
+  reraNumber: string | null;
+  videoUrl: string | null;
+  seoTitle: string | null;
+  seoDescription: string | null;
+  rejectionReason: string | null;
+  submittedAt: string | null;
+  approvedAt: string | null;
+  rejectedAt: string | null;
+  soldOrRentedAt: string | null;
+  createdBy: { id: string; name: string } | null;
+  assignedAgent: { id: string; name: string } | null;
+  images: PropertyImageSummary[];
+  amenities: PropertyAmenitySummary[];
+  specifications: PropertySpecificationSummary[];
+}
+
+export interface PropertyDeleteResult {
+  deleted: boolean;
+}

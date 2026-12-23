@@ -2,9 +2,9 @@
 
 **Find. Compare. Invest.**
 
-LANDSADDA is a premium real estate discovery platform for Hyderabad and Telangana. This repository is a pnpm monorepo and currently contains **Sprint 1: Project Foundation and Configuration** and **Sprint 2: Authentication and User Management**.
+LANDSADDA is a premium real estate discovery platform for Hyderabad and Telangana. This repository is a pnpm monorepo and currently contains **Sprint 1: Project Foundation and Configuration**, **Sprint 2: Authentication and User Management** and the core of **Sprint 3: Property Management** (in progress).
 
-> Sprints 1–2 deliver a working base and secure identity layer, not the full product. Property management, search, enquiries, dashboards, the full public website and WordPress integration are built in later sprints. See [Roadmap](#roadmap).
+> Sprints 1–3 deliver a working base, secure identity and property management API, not the full product. Search expansion, enquiries, dashboards, the full public website and WordPress integration are built in later sprints. See [Roadmap](#roadmap).
 
 ---
 
@@ -32,6 +32,19 @@ LANDSADDA is a premium real estate discovery platform for Hyderabad and Telangan
 - **Delivery in development:** no email or SMS provider is connected yet. The code is handed to a delivery adapter. Outside production the API also returns `devCode` in the response so local flows work. In production `devCode` is never returned and the code is not logged.
 - **Audit logs:** register, login, OTP login, logout, refresh-token reuse, OTP requests, email and phone verification, password reset request, password reset, profile update and password change are written to `audit_logs`.
 - **Tests:** 40 auth, OTP and password-recovery HTTP tests using an in-memory identity repository; full suite is 50 tests.
+
+Not in Sprint 2: a real email or SMS provider (codes are logged in development and returned as `devCode` outside production), CSRF cookies for browser sessions, and admin user management screens.
+
+### Sprint 3 (in progress) adds
+
+- **Property CRUD:** `POST /properties`, `PATCH /properties/:id`, soft `DELETE /properties/:id` and `GET /properties/id/:id` for management views. Category mirrors the property type. Slugs are generated from the title and kept unique.
+- **Approval workflow:** `submit`, `approve`, `reject` (with reason), `publish`, `assign` to an active agent, and `status` changes to `SOLD`, `RENTED` or `ARCHIVED`. Invalid steps return `409 INVALID_STATUS_TRANSITION`.
+- **Public read API:** `GET /properties` with filters (`q`, category, listing type, type, location, price range, area range, facing, approval type, featured), sorting and pagination in `meta.pagination`; `GET /properties/featured`; `GET /properties/latest`; `GET /properties/:slug` returns published properties only.
+- **RBAC:** permissions for create, read, update, update assigned, delete, submit, approve and publish. Assigned agents can read and edit assigned properties only in editable statuses. Only active users with the `agent` role can be assigned.
+- **Validation and relations:** Zod checks for every field, maximum list sizes, unique specification names, latitude/longitude pairs, active property types, and clear `400` errors for invalid property type, location, developer, amenity or agent ids. Amenities and specifications can be replaced on update.
+- **Tests:** 18 new property tests using an in-memory property repository; full suite is 69 tests.
+
+Still to do in Sprint 3: Cloudinary image and document uploads, user favorites and saved searches, property view tracking, and enquiry/recently-viewed user endpoints.
 
 Not in Sprint 2: a real email or SMS provider (codes are logged in development and returned as `devCode` outside production), CSRF cookies for browser sessions, and admin user management screens.
 
@@ -368,6 +381,20 @@ Summary of live endpoints:
 | `POST` | `/api/v1/auth/reset-password` | Set a new password with a reset code. Revokes all sessions. |
 | `POST` | `/api/v1/auth/otp/request` | Request an email or SMS code for email verification, phone verification or login. |
 | `POST` | `/api/v1/auth/otp/verify` | Verify a code. Login purpose returns a full session with tokens. |
+| `GET` | `/api/v1/properties` | Public list of published properties with filters, sort and pagination. |
+| `GET` | `/api/v1/properties/featured` | Public list of featured published properties. |
+| `GET` | `/api/v1/properties/latest` | Public list of newest published properties. |
+| `GET` | `/api/v1/properties/:slug` | Public detail of a published property. |
+| `GET` | `/api/v1/properties/id/:id` | Management view of any property. Requires read permission or assignment. |
+| `POST` | `/api/v1/properties` | Create a draft property. Requires `properties.create`. |
+| `PATCH` | `/api/v1/properties/:id` | Update a property. Requires `properties.update` or assignment. |
+| `DELETE` | `/api/v1/properties/:id` | Soft delete a draft, rejected or archived property. Requires `properties.delete`. |
+| `POST` | `/api/v1/properties/:id/submit` | Submit for approval. Requires `properties.submit` or assignment. |
+| `POST` | `/api/v1/properties/:id/approve` | Approve a pending property. Requires `properties.approve`. |
+| `POST` | `/api/v1/properties/:id/reject` | Reject a pending property with a reason. Requires `properties.approve`. |
+| `POST` | `/api/v1/properties/:id/publish` | Publish an approved property. Requires `properties.publish`. |
+| `POST` | `/api/v1/properties/:id/status` | Mark a property sold, rented or archived. Requires `properties.update`. |
+| `POST` | `/api/v1/properties/:id/assign` | Assign or unassign an agent. Requires `properties.update`. |
 
 Quick checks:
 
@@ -407,6 +434,8 @@ The API test suite covers:
 
 The Sprint 2 auth suite (`apps/api/tests/auth.test.ts`) runs the real auth service and HTTP routes against an in-memory repository. It covers register, duplicate email and phone, validation errors, login success, wrong password and unknown email, suspended login, refresh rotation, reuse detection and family revocation, unknown and expired refresh tokens, logout idempotency, Bearer token checks, expired access tokens, suspended-account access checks, profile read and update, agent-field restrictions, password change and session revocation, and role permission enforcement for `GET /roles`. No MySQL instance is needed to run these tests.
 
+The Sprint 3 property suite (`apps/api/tests/properties.test.ts`) covers: create with mirrored category and relations, unique slugs, create validation, coordinate pair rules and invalid or inactive relation ids, forbidden create and anonymous access, field and relation updates, managed read permissions for readers and assigned agents, the full submit/approve/publish/sold workflow, rejection and resubmission, workflow and agent permissions, assignment and unassignment, soft delete rules, invalid transitions, public listing of only published properties, filters, search, sort, pagination metadata, featured and latest lists, and public detail by slug.
+
 The Sprint 2 OTP suite (`apps/api/tests/otp.test.ts`) covers: forgot-password for active, unknown and suspended accounts, hashed codes, `devCode` exposure and hiding, reset success with session revocation, old-password and new-password login, single-use codes, wrong-code counting and lockout, expired codes, invalidation of older codes on resend, email verification including activation of a `PENDING_VERIFICATION` account, phone verification, login by email or SMS OTP, unknown identifiers, validation errors, and reset attempts for unknown emails.
 
 ### Manual end-to-end check (needs MySQL and Redis)
@@ -445,7 +474,7 @@ Logs are structured JSON from Pino. Set `LOG_LEVEL=debug` for more detail and `L
 | --- | --- | --- |
 | **1 (done)** | Project foundation and configuration | Monorepo, React + Tailwind + Router + Query + Hook Form, Express + TypeScript, MySQL + Prisma schema and migration, Docker, health checks, tests, docs. |
 | **2 (done)** | Authentication and user management | Register, login, logout, refresh-token rotation, password hashing, OTP verification, forgot/reset password, roles and permissions, profile endpoints, audit logs. |
-| **3** | Property management backend | Property CRUD, validation, approval workflow, image/document upload via Cloudinary, specifications, amenities, archive, publish, sold/rented, user favorites and saved searches. |
+| **3 (in progress)** | Property management backend | Done: property CRUD, validation, approval workflow, specifications, amenities, archive, publish, sold/rented, assignment, public property APIs and tests. Remaining: image/document upload via Cloudinary, user favorites and saved searches. |
 | **4** | Locations, search and filters | Hierarchical location CRUD, unique SEO-friendly location pages, advanced property filters, sorting, pagination, autocomplete, shareable search URLs. |
 | **5** | Enquiries and lead management | Enquiry form API, spam protection, lead creation and assignment, agent follow-ups, status tracking, notifications, admin and agent APIs. |
 | **6** | Public React frontend | Full homepage, all property and location pages, developer pages, comparison, blog pages, auth pages, policies, SSR/prerendering, sitemap, robots, structured data. |

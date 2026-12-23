@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { UserStatus } from '@prisma/client';
 import { AppError } from '../../src/utils/app-error';
 import type {
@@ -35,7 +36,15 @@ const roleCatalog: StoredRole[] = [
     name: 'Agent',
     slug: 'agent',
     description: 'Works on assigned properties and leads.',
-    permissions: ['dashboard.read', 'profile.read', 'profile.update', 'properties.read.assigned', 'leads.read.assigned'],
+    permissions: [
+      'dashboard.read',
+      'properties.read.assigned',
+      'properties.update.assigned',
+      'leads.read.assigned',
+      'leads.update.assigned',
+      'profile.read',
+      'profile.update',
+    ],
     isSystem: true,
   },
   {
@@ -43,7 +52,29 @@ const roleCatalog: StoredRole[] = [
     name: 'Admin',
     slug: 'admin',
     description: 'Manages the platform.',
-    permissions: ['dashboard.read', 'profile.read', 'profile.update', 'users.manage', 'properties.approve', 'leads.assign'],
+    permissions: [
+      'dashboard.read',
+      'properties.read',
+      'properties.create',
+      'properties.update',
+      'properties.delete',
+      'properties.submit',
+      'properties.approve',
+      'properties.publish',
+      'taxonomies.manage',
+      'media.manage',
+      'leads.read',
+      'leads.assign',
+      'leads.update',
+      'users.manage',
+      'agents.manage',
+      'reports.read',
+      'seo.manage',
+      'settings.manage',
+      'audit_logs.read',
+      'profile.read',
+      'profile.update',
+    ],
     isSystem: true,
   },
   {
@@ -103,6 +134,9 @@ export function createInMemoryAuthRepository(): InMemoryAuthRepository {
     return `${prefix}-${sequence.toString().padStart(4, '0')}`;
   };
 
+  // User ids must be UUIDs so they pass id validation in other modules.
+  const nextUserId = (): string => randomUUID();
+
   const findStoredUser = (id: string): StoredUser | undefined =>
     users.find((user) => user.id === id);
 
@@ -115,7 +149,7 @@ export function createInMemoryAuthRepository(): InMemoryAuthRepository {
     addUser(input) {
       const now = new Date('2026-01-01T00:00:00.000Z');
       const user: StoredUser = {
-        id: nextId('user'),
+        id: nextUserId(),
         name: input.name,
         email: input.email,
         phone: input.phone ?? null,
@@ -179,7 +213,7 @@ export function createInMemoryAuthRepository(): InMemoryAuthRepository {
 
       const now = new Date();
       const user: StoredUser = {
-        id: nextId('user'),
+        id: nextUserId(),
         name: input.name,
         email: input.email,
         phone: input.phone,

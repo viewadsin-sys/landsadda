@@ -1,5 +1,19 @@
-import type { ApiMeta, ApiSuccess } from '@landsadda/shared-types';
+import type { ApiMeta, ApiSuccess, PaginationMeta } from '@landsadda/shared-types';
 import type { Response } from 'express';
+
+/** Builds the pagination block used in `meta.pagination` for list endpoints. */
+export function buildPaginationMeta(page: number, limit: number, total: number): PaginationMeta {
+  const totalPages = total === 0 ? 0 : Math.ceil(total / limit);
+
+  return {
+    page,
+    limit,
+    total,
+    totalPages,
+    hasNextPage: page < totalPages,
+    hasPreviousPage: page > 1 && totalPages > 0,
+  };
+}
 
 /** Builds response metadata shared by every API response. */
 export function buildMeta(res: Response, extra: Partial<ApiMeta> = {}): ApiMeta {

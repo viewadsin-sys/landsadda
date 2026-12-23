@@ -15,6 +15,10 @@ import type { AuthService } from './modules/auth/auth.types';
 import { createHealthRouter } from './modules/health/health.routes';
 import { healthService } from './modules/health/health.service';
 import type { HealthService } from './modules/health/health.types';
+import { createPrismaPropertyRepository } from './modules/properties/properties.repository';
+import { createPropertiesRouter } from './modules/properties/properties.routes';
+import { createPropertyService } from './modules/properties/properties.service';
+import type { PropertyService } from './modules/properties/properties.types';
 import { createRolesRouter } from './modules/roles/roles.routes';
 import { createUsersRouter } from './modules/users/users.routes';
 import { AppError } from './utils/app-error';
@@ -25,6 +29,8 @@ export interface CreateAppOptions {
   healthService?: HealthService;
   /** Override the identity service in tests. */
   authService?: AuthService;
+  /** Override the property service in tests. */
+  propertyService?: PropertyService;
 }
 
 /** Builds the default identity service wired to MySQL through Prisma. */
@@ -41,6 +47,13 @@ function buildDefaultAuthService(): AuthService {
     // No email or SMS provider is connected yet. Development returns the
     // generated code as devCode so local testing works end to end.
     exposeDevCodes: !env.isProduction,
+  });
+}
+
+/** Builds the default property service wired to MySQL through Prisma. */
+function buildDefaultPropertyService(): PropertyService {
+  return createPropertyService({
+    repository: createPrismaPropertyRepository(prisma),
   });
 }
 
@@ -89,6 +102,7 @@ export function createApp(options: CreateAppOptions = {}): Express {
 
   const healthRouter = createHealthRouter(options.healthService ?? healthService);
   const authService = options.authService ?? buildDefaultAuthService();
+  const propertyService = options.propertyService ?? buildDefaultPropertyService();
   const authenticate = createAuthenticate(authService);
 
   // Versioned public health endpoints.
@@ -102,6 +116,10 @@ export function createApp(options: CreateAppOptions = {}): Express {
   );
   app.use(`${env.API_PREFIX}/users`, createUsersRouter(authService, { authenticate }));
   app.use(`${env.API_PREFIX}/roles`, createRolesRouter(authService, { authenticate }));
+  app.use(
+    `${env.API_PREFIX}/properties`,
+    createPropertiesRouter(propertyService, { authenticate }),
+  );
 
   app.get('/', (_req, res) => {
     sendSuccess(res, {

@@ -1,6 +1,6 @@
 # LANDSADDA API — v1
 
-**Status:** Sprint 1 foundation + Sprint 2 authentication, roles, permissions, profile, OTP verification and password recovery. The endpoints under **Implemented** are live. The endpoints under **Planned** describe the agreed contract and are not available yet.
+**Status:** Sprint 1 foundation + Sprint 2 authentication, roles, permissions, profile, OTP verification and password recovery + Sprint 3 property management core (in progress). The endpoints under **Implemented** are live. The endpoints under **Planned** describe the agreed contract and are not available yet.
 
 | Environment | Base URL |
 | --- | --- |
@@ -74,6 +74,10 @@ Paginated endpoints will add `meta.pagination`:
 | 400 | `INVALID_OTP` | OTP or reset code is wrong, already used, or no code exists. |
 | 400 | `OTP_EXPIRED` | OTP or reset code has expired. |
 | 429 | `OTP_ATTEMPTS_EXCEEDED` | Too many wrong codes. Request a new code. |
+| 400 | `INVALID_PROPERTY_TYPE` / `INVALID_LOCATION` / `INVALID_DEVELOPER` / `INVALID_AMENITY` / `INVALID_AGENT` | A property reference or agent is invalid. |
+| 404 | `PROPERTY_NOT_FOUND` | Property does not exist or is not available. |
+| 409 | `INVALID_STATUS_TRANSITION` | The property workflow step is not allowed from the current status. |
+| 409 | `SLUG_CONFLICT` | A unique slug could not be generated from the title. |
 | 403 | `FORBIDDEN` / `CORS_ORIGIN_DENIED` | Role or origin is not allowed. |
 | 403 | `ACCOUNT_INACTIVE` | Account status is not `ACTIVE`. |
 | 403 | `AGENT_PROFILE_FORBIDDEN` | A non-agent user tried to change agent profile fields. |
@@ -404,15 +408,78 @@ Errors: `401 UNAUTHORIZED`, `403 FORBIDDEN`.
 
 The API writes audit records to `audit_logs` for: `auth.register`, `auth.login`, `auth.login_otp`, `auth.logout`, `auth.refresh_token_reused`, `auth.otp_requested`, `auth.email_verified`, `auth.phone_verified`, `auth.password_reset_requested`, `auth.password_reset`, `user.profile_updated`, `user.password_changed`. Entries store the user id, action, entity, IP address, user agent, request id and non-sensitive new values. Codes and passwords are never written to the audit log. A failed audit write is logged but does not fail the request.
 
+### Properties
+
+Money values (`price`, `pricePerSqYard`) and `area` are returned as JSON numbers. Inputs accept numbers and numeric strings.
+
+#### Public endpoints (published properties only)
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| `GET` | `/api/v1/properties` | List published properties. `data` is an array; pagination is in `meta.pagination`. |
+| `GET` | `/api/v1/properties/featured` | Published and featured. `limit` default 6, max 24. |
+| `GET` | `/api/v1/properties/latest` | Newest published. `limit` default 6, max 24. |
+| `GET` | `/api/v1/properties/:slug` | Full detail of a published property. Other statuses return `404 PROPERTY_NOT_FOUND`. |
+
+`GET /properties` filters: `q` (matches title, address, description and location name), `category`, `listingType`, `propertyTypeId`, `locationId`, `minPrice`, `maxPrice`, `minArea`, `maxArea`, `facing`, `approvalType`, `featured=true|false`, `sort` (`newest` default, `price_asc`, `price_desc`, `area_asc`, `area_desc`), `page` (default 1) and `limit` (default 12, max 48). `maxPrice` must be at least `minPrice`, and `maxArea` at least `minArea`.
+
+A summary item contains: `id`, `title`, `slug`, `category`, `listingType`, `status`, `price`, `pricePerSqYard`, `area`, `areaUnit`, `address`, `propertyType`, `location`, `developer`, `isFeatured`, `primaryImage`, `publishedAt`, `createdAt`, `updatedAt`. Detail adds `description`, `propertyTypeId`, `locationId`, `developerId`, `latitude`, `longitude`, `facing`, `approvalType`, `reraNumber`, `videoUrl`, `seoTitle`, `seoDescription`, `rejectionReason`, workflow timestamps, `createdBy`, `assignedAgent`, `images`, `amenities` and `specifications`.
+
+#### Management endpoints
+
+All require `Authorization: Bearer <accessToken>`.
+
+| Method | Path | Permission | Notes |
+| --- | --- | --- | --- |
+| `GET` | `/api/v1/properties/id/:id` | `properties.read` or `properties.read.assigned` (assigned agent only) | Read any status, including drafts. |
+| `POST` | `/api/v1/properties` | `properties.create` | Creates in `DRAFT`. Slug comes from the title; conflicts get `-2`, `-3` and so on. Returns `201`. |
+| `PATCH` | `/api/v1/properties/:id` | `properties.update`, or `properties.update.assigned` when assigned | Agents can edit only `DRAFT`, `PENDING_APPROVAL` or `REJECTED` and cannot set `isFeatured`. |
+| `DELETE` | `/api/v1/properties/:id` | `properties.delete` | Soft delete. Allowed only in `DRAFT`, `REJECTED` or `ARCHIVED`. Returns `{ "deleted": true }`. |
+| `POST` | `/api/v1/properties/:id/submit` | `properties.submit`, or `properties.update.assigned` when assigned | `DRAFT`/`REJECTED` → `PENDING_APPROVAL`. Clears a previous rejection. |
+| `POST` | `/api/v1/properties/:id/approve` | `properties.approve` | `PENDING_APPROVAL` → `APPROVED`. |
+| `POST` | `/api/v1/properties/:id/reject` | `properties.approve` | Body `{ "reason": "..." }` (3–500 characters). `PENDING_APPROVAL` → `REJECTED`. |
+| `POST` | `/api/v1/properties/:id/publish` | `properties.publish` | `APPROVED` → `PUBLISHED`. |
+| `POST` | `/api/v1/properties/:id/status` | `properties.update` | Body `{ "status": "SOLD" | "RENTED" | "ARCHIVED" }`. `SOLD`/`RENTED` only from `PUBLISHED`. `ARCHIVED` from `APPROVED`, `PUBLISHED`, `SOLD` or `RENTED`. |
+| `POST` | `/api/v1/properties/:id/assign` | `properties.update` | Body `{ "agentId": "uuid" }` or `{ "agentId": null }` to unassign. The user must be an active account with the `agent` role. |
+
+Create body:
+
+```json
+{
+  "title": "Gated Villa Plot in Shadnagar",
+  "description": "A 300 square yard DTCP approved villa plot in a gated layout with clear title.",
+  "propertyTypeId": "uuid",
+  "listingType": "SALE",
+  "price": 4500000,
+  "pricePerSqYard": 15000,
+  "area": 300,
+  "areaUnit": "SQ_YARD",
+  "locationId": "uuid",
+  "address": "Survey 45, Kadthal Road, Shadnagar, Telangana",
+  "latitude": 17.048,
+  "longitude": 78.314,
+  "facing": "EAST",
+  "approvalType": "DTCP",
+  "reraNumber": "P02400001234",
+  "developerId": "uuid",
+  "amenityIds": ["uuid"],
+  "specifications": [{ "name": "Plot dimensions", "value": "30 x 50 ft" }]
+}
+```
+
+Required: `title`, `description`, `propertyTypeId`, `listingType`, `price`, `area`, `areaUnit`, `locationId`, `address`. Optional: `pricePerSqYard`, `latitude`+`longitude`, `facing`, `approvalType`, `reraNumber`, `developerId`, `videoUrl`, `seoTitle`, `seoDescription`, `amenityIds`, `specifications`. `category` mirrors the selected property type and is never accepted from the client. `PATCH` accepts the same fields plus `isFeatured`; nullable fields accept `null` or an empty string to clear them. `amenityIds` and `specifications` replace the full list. An empty `PATCH` returns `422`.
+
+Rules: title 5–200 characters, description 20–50000, address 5–500, price and area greater than zero, latitude −90..90, longitude −180..180, at most 50 amenities and 50 specifications with unique names. Provide latitude and longitude together. On `PATCH`, send both together, and set both to `null` to clear them. Property types must exist and be active. Invalid relations return `400` with `INVALID_PROPERTY_TYPE`, `INVALID_LOCATION`, `INVALID_DEVELOPER`, `INVALID_AMENITY` or `INVALID_AGENT`. Invalid workflow steps return `409 INVALID_STATUS_TRANSITION`. Audit entries: `property.created`, `property.updated`, `property.deleted`, `property.submitted`, `property.approved`, `property.rejected`, `property.published`, `property.status_changed`, `property.assigned`.
+
 ## Planned endpoints
 
 These are part of the product contract and will be implemented in the listed sprint. They are **not** available yet.
 
 | Area | Endpoints | Sprint |
 | --- | --- | --- |
-| Users | `GET/POST/DELETE /users/me/favorites`, `GET /users/me/enquiries`, `GET /users/me/saved-searches`, `GET /users/me/recently-viewed` | 3 |
-| Properties (public) | `GET /properties`, `GET /properties/featured`, `GET /properties/latest`, `GET /properties/:slug` | 3–4 |
-| Properties (management) | `POST /properties`, `PATCH /properties/:id`, `DELETE /properties/:id`, `POST /properties/:id/images`, `POST /properties/:id/submit`, `POST /properties/:id/publish`, `POST /properties/:id/approve`, `POST /properties/:id/reject`, `POST /properties/:id/status`, `POST /properties/:id/assign` | 3 |
+| Users | `GET/POST/DELETE /users/me/favorites`, `GET /users/me/saved-searches`, `GET /users/me/enquiries`, `GET /users/me/recently-viewed` | 3 (remaining) |
+| Property media | `POST /properties/:id/images` and `POST /properties/:id/documents` with Cloudinary uploads | 3 (remaining) |
+| Properties (search expansion) | Full location-hierarchy filter, autocomplete and shareable search URLs | 4 |
 | Locations | `GET /locations`, `GET /locations/:slug`, admin CRUD under `/admin/locations` | 4 |
 | Developers | `GET /developers`, `GET /developers/:slug`, admin CRUD under `/admin/developers` | 4 |
 | Enquiries and leads | `POST /enquiries`, `GET /admin/enquiries`, `GET /admin/enquiries/:id`, `POST /admin/enquiries/:id/assign`, `GET /admin/leads`, `PATCH /admin/leads/:id/status`, `POST /admin/leads/:id/activities`, `GET /agent/leads` | 5 |
@@ -436,4 +503,4 @@ These are part of the product contract and will be implemented in the listed spr
 - Error handling: `apps/api/src/middleware/error-handler.ts`
 - Shared contracts: `packages/shared-types/src/index.ts`
 - Shared validation: `packages/validation/src/index.ts`
-- Tests: `apps/api/tests/health.test.ts`, `apps/api/tests/auth.test.ts`, `apps/api/tests/otp.test.ts`
+- Tests: `apps/api/tests/health.test.ts`, `apps/api/tests/auth.test.ts`, `apps/api/tests/otp.test.ts`, `apps/api/tests/properties.test.ts`

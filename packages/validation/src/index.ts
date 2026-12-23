@@ -248,3 +248,228 @@ export const resetPasswordSchema = z.object({
 });
 
 export type ResetPasswordInput = z.infer<typeof resetPasswordSchema>;
+
+/* -------------------------------------------------------------------------- */
+/*                                 Properties                                 */
+/* -------------------------------------------------------------------------- */
+
+export const propertyCategorySchema = z.enum([
+  'OPEN_PLOTS',
+  'VILLA_PLOTS',
+  'VILLAS',
+  'APARTMENTS',
+  'COMMERCIAL_PROPERTIES',
+  'AGRICULTURAL_LAND',
+]);
+
+export const listingTypeSchema = z.enum(['SALE', 'RENT']);
+
+export const propertyStatusSchema = z.enum([
+  'DRAFT',
+  'PENDING_APPROVAL',
+  'APPROVED',
+  'REJECTED',
+  'PUBLISHED',
+  'SOLD',
+  'RENTED',
+  'ARCHIVED',
+]);
+
+export const areaUnitSchema = z.enum(['SQ_YARD', 'SQ_FT', 'SQ_METER', 'ACRE', 'HECTARE', 'GUNTA']);
+
+export const facingSchema = z.enum([
+  'EAST',
+  'WEST',
+  'NORTH',
+  'SOUTH',
+  'NORTH_EAST',
+  'NORTH_WEST',
+  'SOUTH_EAST',
+  'SOUTH_WEST',
+]);
+
+export const approvalTypeSchema = z.enum(['HMDA', 'DTCP', 'RERA', 'OTHER', 'NOT_SPECIFIED']);
+
+export const propertySortSchema = z.enum([
+  'newest',
+  'price_asc',
+  'price_desc',
+  'area_asc',
+  'area_desc',
+]);
+
+const optionalNullable = <T extends z.ZodTypeAny>(schema: T) =>
+  z.preprocess(
+    (value) => (typeof value === 'string' && value.trim() === '' ? null : value),
+    schema.nullable().optional(),
+  );
+
+const propertySpecificationSchema = z.object({
+  name: z.string().trim().min(1, 'Specification name is required').max(120),
+  value: z.string().trim().min(1, 'Specification value is required').max(500),
+  sortOrder: z.coerce.number().int().min(0).max(999).optional(),
+});
+
+export type PropertySpecificationInput = z.infer<typeof propertySpecificationSchema>;
+
+const propertySpecificationsSchema = z
+  .array(propertySpecificationSchema)
+  .max(50, 'Add at most 50 specifications')
+  .refine(
+    (items) => new Set(items.map((item) => item.name.toLowerCase())).size === items.length,
+    'Specification names must be unique',
+  );
+
+const latitudeSchema = z.coerce.number().min(-90, 'Latitude must be between -90 and 90').max(90, 'Latitude must be between -90 and 90');
+const longitudeSchema = z.coerce.number().min(-180, 'Longitude must be between -180 and 180').max(180, 'Longitude must be between -180 and 180');
+const positivePriceSchema = z.coerce.number().positive('Price must be greater than zero').max(999_999_999_999, 'Price is too large');
+const positiveAreaSchema = z.coerce.number().positive('Area must be greater than zero').max(999_999_999, 'Area is too large');
+
+const propertyFields = {
+  title: z.string().trim().min(5, 'Title must contain at least 5 characters').max(200, 'Title is too long'),
+  description: z.string().trim().min(20, 'Description must contain at least 20 characters').max(50_000, 'Description is too long'),
+  propertyTypeId: uuidSchema,
+  listingType: listingTypeSchema,
+  price: positivePriceSchema,
+  pricePerSqYard: z.coerce.number().positive('Price per unit must be greater than zero').max(999_999_999_999).optional(),
+  area: positiveAreaSchema,
+  areaUnit: areaUnitSchema,
+  locationId: uuidSchema,
+  address: z.string().trim().min(5, 'Address must contain at least 5 characters').max(500, 'Address is too long'),
+  latitude: latitudeSchema.optional(),
+  longitude: longitudeSchema.optional(),
+  facing: facingSchema.optional(),
+  approvalType: approvalTypeSchema.optional(),
+  reraNumber: optionalText(z.string().trim().max(100, 'RERA number is too long')),
+  developerId: optionalText(uuidSchema),
+  videoUrl: optionalText(z.string().trim().url('Enter a valid URL').max(500, 'URL is too long')),
+  seoTitle: optionalText(z.string().trim().max(200, 'SEO title is too long')),
+  seoDescription: optionalText(z.string().trim().max(500, 'SEO description is too long')),
+  amenityIds: z.array(uuidSchema).max(50, 'Select at most 50 amenities').optional(),
+  specifications: propertySpecificationsSchema.optional(),
+};
+
+export const createPropertySchema = z
+  .object(propertyFields)
+  .refine(
+    (value) => (value.latitude === undefined) === (value.longitude === undefined),
+    { path: ['longitude'], message: 'Provide both latitude and longitude' },
+  );
+
+export type CreatePropertyInput = z.infer<typeof createPropertySchema>;
+
+export const updatePropertySchema = z
+  .object({
+    title: propertyFields.title.optional(),
+    description: propertyFields.description.optional(),
+    propertyTypeId: propertyFields.propertyTypeId.optional(),
+    listingType: propertyFields.listingType.optional(),
+    price: propertyFields.price.optional(),
+    pricePerSqYard: optionalNullable(z.coerce.number().positive('Price per unit must be greater than zero').max(999_999_999_999)),
+    area: propertyFields.area.optional(),
+    areaUnit: propertyFields.areaUnit.optional(),
+    locationId: propertyFields.locationId.optional(),
+    address: propertyFields.address.optional(),
+    latitude: optionalNullable(latitudeSchema),
+    longitude: optionalNullable(longitudeSchema),
+    facing: optionalNullable(facingSchema),
+    approvalType: approvalTypeSchema.optional(),
+    reraNumber: optionalNullable(z.string().trim().max(100, 'RERA number is too long')),
+    developerId: optionalNullable(uuidSchema),
+    videoUrl: optionalNullable(z.string().trim().url('Enter a valid URL').max(500, 'URL is too long')),
+    isFeatured: z.boolean().optional(),
+    seoTitle: optionalNullable(z.string().trim().max(200, 'SEO title is too long')),
+    seoDescription: optionalNullable(z.string().trim().max(500, 'SEO description is too long')),
+    amenityIds: z.array(uuidSchema).max(50, 'Select at most 50 amenities').optional(),
+    specifications: propertySpecificationsSchema.optional(),
+  })
+  .refine((value) => Object.keys(value).length > 0, {
+    message: 'Provide at least one property field to update',
+  })
+  .superRefine((value, ctx) => {
+    const hasLatitude = value.latitude !== undefined;
+    const hasLongitude = value.longitude !== undefined;
+
+    if (hasLatitude !== hasLongitude) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['longitude'],
+        message: 'Provide both latitude and longitude',
+      });
+      return;
+    }
+
+    if (hasLatitude && hasLongitude) {
+      const latitudeEmpty = value.latitude === null;
+      const longitudeEmpty = value.longitude === null;
+
+      if (latitudeEmpty !== longitudeEmpty) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['longitude'],
+          message: 'Set both latitude and longitude to null to clear them',
+        });
+      }
+    }
+  });
+
+export type UpdatePropertyInput = z.infer<typeof updatePropertySchema>;
+
+const booleanQuery = z.preprocess((value) => {
+  if (value === 'true' || value === true) return true;
+  if (value === 'false' || value === false) return false;
+  return value;
+}, z.boolean());
+
+export const propertyListQuerySchema = z
+  .object({
+    q: z.string().trim().max(120, 'Search text is too long').optional(),
+    category: propertyCategorySchema.optional(),
+    listingType: listingTypeSchema.optional(),
+    propertyTypeId: uuidSchema.optional(),
+    locationId: uuidSchema.optional(),
+    minPrice: z.coerce.number().min(0).optional(),
+    maxPrice: z.coerce.number().min(0).optional(),
+    minArea: z.coerce.number().min(0).optional(),
+    maxArea: z.coerce.number().min(0).optional(),
+    facing: facingSchema.optional(),
+    approvalType: approvalTypeSchema.optional(),
+    featured: booleanQuery.optional(),
+    sort: propertySortSchema.default('newest'),
+    page: z.coerce.number().int().min(1).default(1),
+    limit: z.coerce.number().int().min(1).max(48).default(12),
+  })
+  .superRefine((value, ctx) => {
+    if (value.minPrice !== undefined && value.maxPrice !== undefined && value.minPrice > value.maxPrice) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['maxPrice'], message: 'maxPrice must be greater than or equal to minPrice' });
+    }
+    if (value.minArea !== undefined && value.maxArea !== undefined && value.minArea > value.maxArea) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['maxArea'], message: 'maxArea must be greater than or equal to minArea' });
+    }
+  });
+
+export type PropertyListQuery = z.infer<typeof propertyListQuerySchema>;
+
+export const propertyLimitQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(24).default(6),
+});
+
+export type PropertyLimitQuery = z.infer<typeof propertyLimitQuerySchema>;
+
+export const rejectPropertySchema = z.object({
+  reason: z.string().trim().min(3, 'Enter a rejection reason').max(500, 'Reason is too long'),
+});
+
+export type RejectPropertyInput = z.infer<typeof rejectPropertySchema>;
+
+export const propertyStatusActionSchema = z.object({
+  status: z.enum(['SOLD', 'RENTED', 'ARCHIVED']),
+});
+
+export type PropertyStatusActionInput = z.infer<typeof propertyStatusActionSchema>;
+
+export const assignPropertySchema = z.object({
+  agentId: uuidSchema.nullable(),
+});
+
+export type AssignPropertyInput = z.infer<typeof assignPropertySchema>;
