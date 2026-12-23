@@ -42,7 +42,7 @@ Not in Sprint 2: a real email or SMS provider (codes are logged in development a
 - **Public read API:** `GET /properties` with filters (`q`, category, listing type, type, location, price range, area range, facing, approval type, featured), sorting and pagination in `meta.pagination`; `GET /properties/featured`; `GET /properties/latest`; `GET /properties/:slug` returns published properties only.
 - **RBAC:** permissions for create, read, update, update assigned, delete, submit, approve and publish. Assigned agents can read and edit assigned properties only in editable statuses. Only active users with the `agent` role can be assigned.
 - **Validation and relations:** Zod checks for every field, maximum list sizes, unique specification names, latitude/longitude pairs, active property types, and clear `400` errors for invalid property type, location, developer, amenity or agent ids. Amenities and specifications can be replaced on update.
-- **Tests:** 18 new property tests using an in-memory property repository; full suite is 69 tests.
+- **Tests:** 18 property HTTP tests with an in-memory repository, 22 repository-level tests for the Prisma property repository with a mocked Prisma client, and an optional live SQL integration test (`test:mysql`) that runs when `MYSQL_TEST_DATABASE_URL` is set. The default suite is 91 tests.
 
 Still to do in Sprint 3: Cloudinary image and document uploads, user favorites and saved searches, property view tracking, and enquiry/recently-viewed user endpoints.
 
@@ -417,6 +417,10 @@ pnpm typecheck      # packages + API + web
 pnpm test           # API unit/HTTP tests (Vitest + supertest)
 pnpm build          # packages + API tsc build + web production build
 pnpm db:validate    # Prisma schema validation
+
+# Optional: Prisma property repository against a real, migrated MySQL database
+MYSQL_TEST_DATABASE_URL=mysql://user:pass@127.0.0.1:3306/landsadda_test \
+  pnpm --filter @landsadda/api test:mysql
 ```
 
 The API test suite covers:
@@ -435,6 +439,10 @@ The API test suite covers:
 The Sprint 2 auth suite (`apps/api/tests/auth.test.ts`) runs the real auth service and HTTP routes against an in-memory repository. It covers register, duplicate email and phone, validation errors, login success, wrong password and unknown email, suspended login, refresh rotation, reuse detection and family revocation, unknown and expired refresh tokens, logout idempotency, Bearer token checks, expired access tokens, suspended-account access checks, profile read and update, agent-field restrictions, password change and session revocation, and role permission enforcement for `GET /roles`. No MySQL instance is needed to run these tests.
 
 The Sprint 3 property suite (`apps/api/tests/properties.test.ts`) covers: create with mirrored category and relations, unique slugs, create validation, coordinate pair rules and invalid or inactive relation ids, forbidden create and anonymous access, field and relation updates, managed read permissions for readers and assigned agents, the full submit/approve/publish/sold workflow, rejection and resubmission, workflow and agent permissions, assignment and unassignment, soft delete rules, invalid transitions, public listing of only published properties, filters, search, sort, pagination metadata, featured and latest lists, and public detail by slug.
+
+The repository suite (`apps/api/tests/properties.repository.test.ts`) calls the real `createPrismaPropertyRepository` with a mocked Prisma client. It checks the queries the repository sends: active property-type lookup, location and developer validation, amenity counts, nested create of amenities and specifications, Decimal-to-number mapping, soft-delete filters, search and range filters, sort mappings, pagination skip/take, relation connect/disconnect updates, nested replacement, error codes and audit-log writes.
+
+The live SQL suite (`apps/api/tests/properties.repository.mysql.test.ts`) is skipped unless `MYSQL_TEST_DATABASE_URL` is set. It runs the same Prisma repository against a migrated database: create with real decimals and join rows, reads, role lookup, updates with category mirror and relation replacement, filtered and sorted lists with pagination, soft delete, audit insert and invalid relation errors. It was run on the build machine against MariaDB 11.4.4 (MySQL-compatible) on port 3307 with the committed migration. Run it against MySQL 8 in CI or locally with the command above.
 
 The Sprint 2 OTP suite (`apps/api/tests/otp.test.ts`) covers: forgot-password for active, unknown and suspended accounts, hashed codes, `devCode` exposure and hiding, reset success with session revocation, old-password and new-password login, single-use codes, wrong-code counting and lockout, expired codes, invalidation of older codes on resend, email verification including activation of a `PENDING_VERIFICATION` account, phone verification, login by email or SMS OTP, unknown identifiers, validation errors, and reset attempts for unknown emails.
 

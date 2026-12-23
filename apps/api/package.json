@@ -12,6 +12,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:mysql": "vitest run tests/properties.repository.mysql.test.ts",
     "prisma:generate": "prisma generate",
     "prisma:validate": "dotenv -e ../../.env -- prisma validate",
     "prisma:format": "prisma format",
