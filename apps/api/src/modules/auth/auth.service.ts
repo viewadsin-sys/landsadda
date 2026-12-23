@@ -1,16 +1,25 @@
-import { createHmac, randomBytes, randomUUID } from 'node:crypto';
+import { createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
 import type {
   AuthSession,
   AuthTokens,
   AuthUser,
   LogoutResult,
+  OtpChannelValue,
+  OtpPurposeValue,
+  OtpRequestResult,
+  OtpVerifyResult,
   PasswordChangeResult,
+  PasswordResetResult,
   RoleSummary,
 } from '@landsadda/shared-types';
 import type {
   ChangePasswordInput,
+  ForgotPasswordInput,
   LoginInput,
+  OtpRequestInput,
+  OtpVerifyInput,
   RegisterInput,
+  ResetPasswordInput,
   UpdateProfileInput,
 } from '@landsadda/validation';
 import bcrypt from 'bcryptjs';
@@ -26,13 +35,15 @@ import {
   type AuthenticatedUser,
   type AuthService,
   type AuthServiceOptions,
+  type OtpDeliveryMessage,
+  type OtpRecord,
   type ProfileUpdateData,
   type RequestContext,
 } from './auth.types';
 
-// Used to keep response time similar when an email is not registered.
-const DUMMY_PASSWORD_HASH = bcrypt.hashSync('landsadda-timing-equaliser', 10);
 const REFRESH_TOKEN_BYTES = 48;
+const DEFAULT_OTP_TTL_SECONDS = 600;
+const DEFAULT_OTP_MAX_ATTEMPTS = 5;
 const AGENT_ROLE_SLUGS = new Set(['agent', 'manager', 'admin', 'super-admin']);
 const AGENT_PROFILE_FIELDS: Array<keyof UpdateProfileInput> = [
   'agencyName',
@@ -93,6 +104,10 @@ function normalizePhone(phone: string): string {
   return `+91${digits.slice(-10)}`;
 }
 
+function normalizeOtpIdentifier(identifier: string, channel: OtpChannelValue): string {
+  return channel === 'EMAIL' ? identifier.trim().toLowerCase() : normalizePhone(identifier);
+}
+
 export function createAuthService(options: AuthServiceOptions): AuthService {
   const {
     repository,
@@ -103,9 +118,42 @@ export function createAuthService(options: AuthServiceOptions): AuthService {
     bcryptRounds,
   } = options;
   const now = options.now ?? ((): Date => new Date());
+  const otpTtlSeconds = options.otpTtlSeconds ?? DEFAULT_OTP_TTL_SECONDS;
+  const otpMaxAttempts = options.otpMaxAttempts ?? DEFAULT_OTP_MAX_ATTEMPTS;
+  const exposeDevCodes = options.exposeDevCodes ?? false;
+
+  // Built with the configured work factor so a login for an unknown email does
+  // the same bcrypt work as a login for an existing email.
+  const dummyPasswordHash = bcrypt.hashSync(randomBytes(32).toString('hex'), bcryptRounds);
+
+  const defaultSendOtp = async (message: OtpDeliveryMessage): Promise<void> => {
+    if (exposeDevCodes) {
+      logger.info(
+        {
+          identifier: message.identifier,
+          channel: message.channel,
+          purpose: message.purpose,
+          code: message.code,
+          expiresAt: message.expiresAt.toISOString(),
+        },
+        'OTP generated. No email or SMS provider is configured; the code is returned as devCode outside production.',
+      );
+      return;
+    }
+
+    // Never log the code when it is not explicitly a development environment.
+    logger.warn(
+      { identifier: message.identifier, channel: message.channel, purpose: message.purpose },
+      'OTP generated but no email or SMS provider is configured',
+    );
+  };
+  const sendOtp = options.sendOtp ?? defaultSendOtp;
 
   const hashRefreshToken = (token: string): string =>
     createHmac('sha256', refreshSecret).update(token).digest('hex');
+
+  const hashOtpCode = (purpose: OtpPurposeValue, identifier: string, code: string): string =>
+    createHmac('sha256', refreshSecret).update(`otp:${purpose}:${identifier}:${code}`).digest('hex');
 
   const signAccessToken = (account: AccountRecord): string =>
     jwt.sign(
@@ -179,6 +227,123 @@ export function createAuthService(options: AuthServiceOptions): AuthService {
     requestId: context.requestId,
   });
 
+  /** Creates a fresh 6-digit code, invalidates earlier codes and hands it to the delivery adapter. */
+  const issueOtp = async (input: {
+    userId: string;
+    identifier: string;
+    channel: OtpChannelValue;
+    purpose: OtpPurposeValue;
+    context: RequestContext;
+  }): Promise<OtpRequestResult> => {
+    const code = randomInt(0, 1_000_000).toString().padStart(6, '0');
+    const createdAt = now();
+    const expiresAt = new Date(createdAt.getTime() + otpTtlSeconds * 1000);
+    const ipHash = input.context.ipAddress
+      ? createHmac('sha256', refreshSecret).update(input.context.ipAddress).digest('hex')
+      : null;
+
+    await repository.invalidateActiveOtps(input.identifier, input.purpose, input.channel, createdAt);
+    await repository.createOtp({
+      id: randomUUID(),
+      userId: input.userId,
+      identifier: input.identifier,
+      channel: input.channel,
+      purpose: input.purpose,
+      codeHash: hashOtpCode(input.purpose, input.identifier, code),
+      expiresAt,
+      ipHash,
+    });
+
+    try {
+      await sendOtp({
+        identifier: input.identifier,
+        channel: input.channel,
+        purpose: input.purpose,
+        code,
+        expiresAt,
+      });
+    } catch (error) {
+      logger.warn({ err: error, purpose: input.purpose }, 'OTP delivery adapter failed');
+    }
+
+    return {
+      requested: true,
+      expiresInSeconds: otpTtlSeconds,
+      ...(exposeDevCodes ? { devCode: code } : {}),
+    };
+  };
+
+  /** Checks the newest OTP, tracks attempts and consumes it on success. */
+  const verifyOtpRecord = async (
+    identifier: string,
+    channel: OtpChannelValue,
+    purpose: OtpPurposeValue,
+    code: string,
+  ): Promise<OtpRecord> => {
+    const record = await repository.findLatestOtp(identifier, purpose, channel);
+
+    if (!record || record.consumedAt) {
+      throw new AppError(
+        400,
+        'INVALID_OTP',
+        'The verification code is not valid. Request a new code.',
+      );
+    }
+
+    const currentTime = now();
+
+    if (record.expiresAt.getTime() <= currentTime.getTime()) {
+      throw new AppError(
+        400,
+        'OTP_EXPIRED',
+        'The verification code has expired. Request a new code.',
+      );
+    }
+
+    if (record.attempts >= otpMaxAttempts) {
+      throw new AppError(
+        429,
+        'OTP_ATTEMPTS_EXCEEDED',
+        'Too many incorrect attempts. Request a new code.',
+      );
+    }
+
+    const expected = Buffer.from(record.codeHash, 'hex');
+    const actual = Buffer.from(hashOtpCode(purpose, identifier, code), 'hex');
+    const matches =
+      expected.length === actual.length && timingSafeEqual(expected, actual);
+
+    if (!matches) {
+      const attempts = await repository.incrementOtpAttempts(record.id);
+
+      if (attempts >= otpMaxAttempts) {
+        throw new AppError(
+          429,
+          'OTP_ATTEMPTS_EXCEEDED',
+          'Too many incorrect attempts. Request a new code.',
+        );
+      }
+
+      throw new AppError(
+        400,
+        'INVALID_OTP',
+        'The verification code is not valid. Request a new code.',
+      );
+    }
+
+    const consumed = await repository.consumeOtp(record.id, currentTime);
+
+    if (!consumed) {
+      throw new AppError(
+        400,
+        'INVALID_OTP',
+        'The verification code is not valid. Request a new code.',
+      );
+    }
+
+    return record;
+  };
+
   return {
     async register(input: RegisterInput, context: RequestContext): Promise<AuthSession> {
       const existing = await repository.findUserByEmail(input.email);
@@ -219,7 +384,7 @@ export function createAuthService(options: AuthServiceOptions): AuthService {
 
       if (!account) {
         // Equalise response time with the wrong-password branch.
-        await bcrypt.compare(input.password, DUMMY_PASSWORD_HASH);
+        await bcrypt.compare(input.password, dummyPasswordHash);
         throw new AppError(401, 'INVALID_CREDENTIALS', 'Email or password is incorrect.');
       }
 
@@ -476,6 +641,225 @@ export function createAuthService(options: AuthServiceOptions): AuthService {
       });
 
       return { passwordChanged: true };
+    },
+
+    async requestOtp(input: OtpRequestInput, context: RequestContext): Promise<OtpRequestResult> {
+      const identifier = normalizeOtpIdentifier(input.identifier, input.channel);
+      const generic: OtpRequestResult = { requested: true, expiresInSeconds: otpTtlSeconds };
+      const usesPhone =
+        input.purpose === 'PHONE_VERIFICATION' ||
+        (input.purpose === 'LOGIN' && input.channel === 'SMS');
+
+      const account = usesPhone
+        ? await repository.findUserByPhone(identifier)
+        : await repository.findUserByEmail(identifier);
+
+      if (!account || account.deletedAt) {
+        return generic;
+      }
+
+      if (input.purpose === 'LOGIN' && account.status !== 'ACTIVE') {
+        return generic;
+      }
+
+      if (
+        input.purpose !== 'LOGIN' &&
+        account.status !== 'ACTIVE' &&
+        account.status !== 'PENDING_VERIFICATION'
+      ) {
+        return generic;
+      }
+
+      if (input.purpose === 'EMAIL_VERIFICATION' && account.email !== identifier) {
+        return generic;
+      }
+
+      if (input.purpose === 'PHONE_VERIFICATION' && account.phone !== identifier) {
+        return generic;
+      }
+
+      const result = await issueOtp({
+        userId: account.id,
+        identifier,
+        channel: input.channel,
+        purpose: input.purpose,
+        context,
+      });
+
+      await recordAudit({
+        userId: account.id,
+        action: 'auth.otp_requested',
+        entityType: 'user',
+        entityId: account.id,
+        newValues: { purpose: input.purpose, channel: input.channel },
+        ...auditContext(context),
+      });
+
+      return result;
+    },
+
+    async verifyOtp(input: OtpVerifyInput, context: RequestContext): Promise<OtpVerifyResult> {
+      const identifier = normalizeOtpIdentifier(input.identifier, input.channel);
+      const record = await verifyOtpRecord(identifier, input.channel, input.purpose, input.code);
+      const account = record.userId ? await repository.findUserById(record.userId) : null;
+
+      if (!account || account.deletedAt) {
+        throw new AppError(
+          400,
+          'INVALID_OTP',
+          'The verification code is not valid. Request a new code.',
+        );
+      }
+
+      const currentTime = now();
+
+      if (input.purpose === 'EMAIL_VERIFICATION') {
+        if (account.email !== identifier) {
+          throw new AppError(
+            400,
+            'INVALID_OTP',
+            'The verification code is not valid. Request a new code.',
+          );
+        }
+
+        const updated = await repository.verifyEmail(account.id, currentTime);
+
+        await recordAudit({
+          userId: account.id,
+          action: 'auth.email_verified',
+          entityType: 'user',
+          entityId: account.id,
+          ...auditContext(context),
+        });
+
+        return { verified: true, purpose: input.purpose, user: toAuthUser(updated) };
+      }
+
+      if (input.purpose === 'PHONE_VERIFICATION') {
+        if (account.phone !== identifier) {
+          throw new AppError(
+            400,
+            'INVALID_OTP',
+            'The verification code is not valid. Request a new code.',
+          );
+        }
+
+        const updated = await repository.verifyPhone(account.id, currentTime);
+
+        await recordAudit({
+          userId: account.id,
+          action: 'auth.phone_verified',
+          entityType: 'user',
+          entityId: account.id,
+          ...auditContext(context),
+        });
+
+        return { verified: true, purpose: input.purpose, user: toAuthUser(updated) };
+      }
+
+      // LOGIN: exchange the one-time code for a full session.
+      if (account.status !== 'ACTIVE') {
+        throw new AppError(
+          403,
+          'ACCOUNT_INACTIVE',
+          'This account is not active. Please contact support.',
+        );
+      }
+
+      await repository.touchLastLogin(account.id, currentTime);
+      account.lastLoginAt = currentTime;
+
+      await recordAudit({
+        userId: account.id,
+        action: 'auth.login_otp',
+        entityType: 'user',
+        entityId: account.id,
+        ...auditContext(context),
+      });
+
+      const session = await issueSession(account, context);
+
+      return {
+        verified: true,
+        purpose: input.purpose,
+        user: session.user,
+        tokens: session.tokens,
+      };
+    },
+
+    async forgotPassword(
+      input: ForgotPasswordInput,
+      context: RequestContext,
+    ): Promise<OtpRequestResult> {
+      const generic: OtpRequestResult = { requested: true, expiresInSeconds: otpTtlSeconds };
+      const account = await repository.findUserByEmail(input.email);
+
+      // Always return the same response so the endpoint cannot reveal registered emails.
+      if (!account || account.deletedAt || account.status !== 'ACTIVE') {
+        return generic;
+      }
+
+      const result = await issueOtp({
+        userId: account.id,
+        identifier: account.email,
+        channel: 'EMAIL',
+        purpose: 'PASSWORD_RESET',
+        context,
+      });
+
+      await recordAudit({
+        userId: account.id,
+        action: 'auth.password_reset_requested',
+        entityType: 'user',
+        entityId: account.id,
+        ...auditContext(context),
+      });
+
+      return result;
+    },
+
+    async resetPassword(
+      input: ResetPasswordInput,
+      context: RequestContext,
+    ): Promise<PasswordResetResult> {
+      const account = await repository.findUserByEmail(input.email);
+
+      if (!account || account.deletedAt) {
+        // Run the same OTP check so unknown emails fail with the same error.
+        await verifyOtpRecord(input.email, 'EMAIL', 'PASSWORD_RESET', input.code);
+        throw new AppError(
+          400,
+          'INVALID_OTP',
+          'The verification code is not valid. Request a new code.',
+        );
+      }
+
+      if (account.status !== 'ACTIVE') {
+        throw new AppError(
+          403,
+          'ACCOUNT_INACTIVE',
+          'This account is not active. Please contact support.',
+        );
+      }
+
+      await verifyOtpRecord(account.email, 'EMAIL', 'PASSWORD_RESET', input.code);
+
+      const passwordHash = await bcrypt.hash(input.newPassword, bcryptRounds);
+      const changedAt = now();
+
+      await repository.updatePassword(account.id, passwordHash);
+      // A password reset closes every active session.
+      await repository.revokeAllUserTokens(account.id, changedAt);
+
+      await recordAudit({
+        userId: account.id,
+        action: 'auth.password_reset',
+        entityType: 'user',
+        entityId: account.id,
+        ...auditContext(context),
+      });
+
+      return { passwordReset: true };
     },
 
     async listRoles(): Promise<RoleSummary[]> {

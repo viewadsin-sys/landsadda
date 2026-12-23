@@ -5,7 +5,9 @@ import type {
   AuditLogEntry,
   AuthRepository,
   CreateUserInput,
+  NewOtp,
   NewRefreshToken,
+  OtpRecord,
   ProfileUpdateData,
   RefreshTokenRecord,
   StoredRole,
@@ -63,6 +65,11 @@ export function createPrismaAuthRepository(prisma: PrismaClient): AuthRepository
   return {
     async findUserByEmail(email) {
       const user = await prisma.user.findUnique({ where: { email }, include: USER_INCLUDE });
+      return user ? toAccountRecord(user) : null;
+    },
+
+    async findUserByPhone(phone) {
+      const user = await prisma.user.findUnique({ where: { phone }, include: USER_INCLUDE });
       return user ? toAccountRecord(user) : null;
     },
 
@@ -224,6 +231,94 @@ export function createPrismaAuthRepository(prisma: PrismaClient): AuthRepository
         where: { userId, revokedAt: null },
         data: { revokedAt: at },
       });
+    },
+
+    async createOtp(otp: NewOtp) {
+      await prisma.otpVerification.create({
+        data: {
+          id: otp.id,
+          userId: otp.userId,
+          identifier: otp.identifier,
+          channel: otp.channel,
+          purpose: otp.purpose,
+          codeHash: otp.codeHash,
+          expiresAt: otp.expiresAt,
+          ipHash: otp.ipHash,
+        },
+      });
+    },
+
+    async invalidateActiveOtps(identifier, purpose, channel, at) {
+      await prisma.otpVerification.updateMany({
+        where: { identifier, purpose, channel, consumedAt: null },
+        data: { consumedAt: at },
+      });
+    },
+
+    async findLatestOtp(identifier, purpose, channel): Promise<OtpRecord | null> {
+      const otp = await prisma.otpVerification.findFirst({
+        where: { identifier, purpose, channel },
+        orderBy: { createdAt: 'desc' },
+        select: {
+          id: true,
+          userId: true,
+          identifier: true,
+          channel: true,
+          purpose: true,
+          codeHash: true,
+          expiresAt: true,
+          consumedAt: true,
+          attempts: true,
+        },
+      });
+
+      return otp;
+    },
+
+    async incrementOtpAttempts(id: string) {
+      const otp = await prisma.otpVerification.update({
+        where: { id },
+        data: { attempts: { increment: 1 } },
+        select: { attempts: true },
+      });
+
+      return otp.attempts;
+    },
+
+    async consumeOtp(id: string, at: Date) {
+      const result = await prisma.otpVerification.updateMany({
+        where: { id, consumedAt: null },
+        data: { consumedAt: at },
+      });
+
+      return result.count > 0;
+    },
+
+    async verifyEmail(userId: string, at: Date) {
+      await prisma.$transaction(async (tx) => {
+        await tx.user.update({ where: { id: userId }, data: { emailVerifiedAt: at } });
+        await tx.user.updateMany({
+          where: { id: userId, status: 'PENDING_VERIFICATION' },
+          data: { status: 'ACTIVE' },
+        });
+      });
+
+      const user = await prisma.user.findUniqueOrThrow({
+        where: { id: userId },
+        include: USER_INCLUDE,
+      });
+
+      return toAccountRecord(user);
+    },
+
+    async verifyPhone(userId: string, at: Date) {
+      const user = await prisma.user.update({
+        where: { id: userId },
+        data: { phoneVerifiedAt: at },
+        include: USER_INCLUDE,
+      });
+
+      return toAccountRecord(user);
     },
 
     async listRoles(): Promise<StoredRole[]> {

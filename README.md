@@ -2,9 +2,9 @@
 
 **Find. Compare. Invest.**
 
-LANDSADDA is a premium real estate discovery platform for Hyderabad and Telangana. This repository is a pnpm monorepo and currently contains **Sprint 1: Project Foundation and Configuration** and **Sprint 2: Authentication and User Management** (core).
+LANDSADDA is a premium real estate discovery platform for Hyderabad and Telangana. This repository is a pnpm monorepo and currently contains **Sprint 1: Project Foundation and Configuration** and **Sprint 2: Authentication and User Management**.
 
-> Sprints 1–2 deliver a working base and secure identity layer, not the full product. OTP and password recovery, property management, search, enquiries, dashboards, the full public website and WordPress integration are built in later sprints. See [Roadmap](#roadmap).
+> Sprints 1–2 deliver a working base and secure identity layer, not the full product. Property management, search, enquiries, dashboards, the full public website and WordPress integration are built in later sprints. See [Roadmap](#roadmap).
 
 ---
 
@@ -20,17 +20,20 @@ LANDSADDA is a premium real estate discovery platform for Hyderabad and Telangan
 - **Health checks:** liveness and readiness endpoints, plus automated tests and live browser-to-API verification through the status card.
 - **Docs:** this README and [docs/api.md](docs/api.md).
 
-### Sprint 2 (core) adds
+### Sprint 2 adds
 
-- **Registration and login:** `POST /api/v1/auth/register` and `POST /api/v1/auth/login` with Zod validation, bcrypt password hashing (`BCRYPT_ROUNDS`, default 12) and a stricter auth rate limit.
+- **Registration and login:** `POST /api/v1/auth/register` and `POST /api/v1/auth/login` with Zod validation, bcrypt password hashing (`BCRYPT_ROUNDS`, default 12) and a stricter auth rate limit. Login for an unknown email runs bcrypt against a dummy hash built with the same `BCRYPT_ROUNDS`, so response time matches the wrong-password path.
 - **Sessions:** short-lived JWT access tokens (HS256, default 15 minutes) plus opaque refresh tokens stored only as HMAC hashes.
 - **Refresh-token rotation and reuse detection:** each refresh revokes the old token and issues a new one in the same family. Reusing a revoked token revokes the whole family. Logout closes the family.
 - **Roles and permissions:** RBAC middleware (`authenticate`, `requirePermission`), permissions loaded from the database on every request, `GET /api/v1/auth/me` and Super Admin `GET /api/v1/roles`.
 - **Profile:** `GET /api/v1/users/me`, `PATCH /api/v1/users/me` (with agent-only fields) and `PUT /api/v1/users/me/password` (revokes all sessions).
-- **Audit logs:** register, login, logout, refresh-token reuse, profile update and password change are written to `audit_logs`.
-- **Tests:** 19 new HTTP tests using an in-memory identity repository; full suite is 29 tests.
+- **Password recovery:** `POST /api/v1/auth/forgot-password` and `POST /api/v1/auth/reset-password`. Codes are six digits, hashed in the database, valid for 10 minutes by default, single use, and locked after five wrong tries. A reset revokes all sessions. The endpoints return the same response for known and unknown emails.
+- **OTP verification:** `POST /api/v1/auth/otp/request` and `POST /api/v1/auth/otp/verify` support email verification, phone verification and passwordless login by email or SMS code. Verifying an email activates a `PENDING_VERIFICATION` account.
+- **Delivery in development:** no email or SMS provider is connected yet. The code is handed to a delivery adapter. Outside production the API also returns `devCode` in the response so local flows work. In production `devCode` is never returned and the code is not logged.
+- **Audit logs:** register, login, OTP login, logout, refresh-token reuse, OTP requests, email and phone verification, password reset request, password reset, profile update and password change are written to `audit_logs`.
+- **Tests:** 40 auth, OTP and password-recovery HTTP tests using an in-memory identity repository; full suite is 50 tests.
 
-Not in this increment: OTP verification, forgot/reset password, email or SMS delivery, CSRF cookies for browser sessions, and admin user management screens. Forgot/reset password and OTP land in the next auth increment.
+Not in Sprint 2: a real email or SMS provider (codes are logged in development and returned as `devCode` outside production), CSRF cookies for browser sessions, and admin user management screens.
 
 ### Sprint 1 is not
 
@@ -281,6 +284,8 @@ All secrets live in the root `.env` (git-ignored). `.env.example` is the templat
 | `JWT_ACCESS_TTL_SECONDS` | `900` | API | Access-token lifetime in seconds (60–86400). |
 | `JWT_REFRESH_TTL_DAYS` | `30` | API | Refresh-token lifetime in days (1–365). |
 | `BCRYPT_ROUNDS` | `12` | API | bcrypt cost factor (4–15). Tests use 4 for speed. |
+| `OTP_TTL_SECONDS` | `600` | API | Lifetime of OTP and password-reset codes in seconds (60–3600). |
+| `OTP_MAX_ATTEMPTS` | `5` | API | Wrong-code attempts allowed before a code is locked (1–10). |
 | `SEED_ADMIN_NAME` | `Landsadda Admin` | Seed | Display name for the development super admin. |
 | `SEED_ADMIN_EMAIL` | `admin@landsadda.local` | Seed | Login email for the development super admin. |
 | `SEED_ADMIN_PASSWORD` | change me | Seed | Minimum 12 characters. Never use this account or password in production. |
@@ -359,6 +364,10 @@ Summary of live endpoints:
 | `GET` | `/api/v1/users/me` | Read the current profile. Requires `profile.read`. |
 | `PATCH` | `/api/v1/users/me` | Update the current profile. Requires `profile.update`. |
 | `PUT` | `/api/v1/users/me/password` | Change the password and revoke all sessions. Requires `profile.update`. |
+| `POST` | `/api/v1/auth/forgot-password` | Request a password-reset code by email. Generic response for unknown emails. |
+| `POST` | `/api/v1/auth/reset-password` | Set a new password with a reset code. Revokes all sessions. |
+| `POST` | `/api/v1/auth/otp/request` | Request an email or SMS code for email verification, phone verification or login. |
+| `POST` | `/api/v1/auth/otp/verify` | Verify a code. Login purpose returns a full session with tokens. |
 
 Quick checks:
 
@@ -398,6 +407,8 @@ The API test suite covers:
 
 The Sprint 2 auth suite (`apps/api/tests/auth.test.ts`) runs the real auth service and HTTP routes against an in-memory repository. It covers register, duplicate email and phone, validation errors, login success, wrong password and unknown email, suspended login, refresh rotation, reuse detection and family revocation, unknown and expired refresh tokens, logout idempotency, Bearer token checks, expired access tokens, suspended-account access checks, profile read and update, agent-field restrictions, password change and session revocation, and role permission enforcement for `GET /roles`. No MySQL instance is needed to run these tests.
 
+The Sprint 2 OTP suite (`apps/api/tests/otp.test.ts`) covers: forgot-password for active, unknown and suspended accounts, hashed codes, `devCode` exposure and hiding, reset success with session revocation, old-password and new-password login, single-use codes, wrong-code counting and lockout, expired codes, invalidation of older codes on resend, email verification including activation of a `PENDING_VERIFICATION` account, phone verification, login by email or SMS OTP, unknown identifiers, validation errors, and reset attempts for unknown emails.
+
 ### Manual end-to-end check (needs MySQL and Redis)
 
 1. Start MySQL and Redis, apply migrations and seed.
@@ -433,7 +444,7 @@ Logs are structured JSON from Pino. Set `LOG_LEVEL=debug` for more detail and `L
 | Sprint | Scope | Main deliverables |
 | --- | --- | --- |
 | **1 (done)** | Project foundation and configuration | Monorepo, React + Tailwind + Router + Query + Hook Form, Express + TypeScript, MySQL + Prisma schema and migration, Docker, health checks, tests, docs. |
-| **2 (core done)** | Authentication and user management | Register, login, logout, refresh-token rotation, password hashing, roles and permissions, profile endpoints, audit logs. Remaining: OTP verification and forgot/reset password. |
+| **2 (done)** | Authentication and user management | Register, login, logout, refresh-token rotation, password hashing, OTP verification, forgot/reset password, roles and permissions, profile endpoints, audit logs. |
 | **3** | Property management backend | Property CRUD, validation, approval workflow, image/document upload via Cloudinary, specifications, amenities, archive, publish, sold/rented, user favorites and saved searches. |
 | **4** | Locations, search and filters | Hierarchical location CRUD, unique SEO-friendly location pages, advanced property filters, sorting, pagination, autocomplete, shareable search URLs. |
 | **5** | Enquiries and lead management | Enquiry form API, spam protection, lead creation and assignment, agent follow-ups, status tracking, notifications, admin and agent APIs. |
@@ -459,7 +470,8 @@ Logs are structured JSON from Pino. Set `LOG_LEVEL=debug` for more detail and `L
 - Errors do not expose stack traces or database internals in production.
 - Logs redact authorization headers, cookies, passwords and tokens.
 - The seed script refuses to run in production and requires a 12+ character admin password.
-- Not yet implemented (later sprints): OTP and password reset, CSRF protection for cookie-based sessions, secure upload validation, HTTPS termination, backup automation.
+- OTP and password-reset codes are six digits, stored only as HMAC hashes, single use, time limited (`OTP_TTL_SECONDS`) and locked after `OTP_MAX_ATTEMPTS` wrong tries. Resends invalidate older codes. Forgot-password and OTP requests return the same body for known and unknown identifiers. Reset revokes all sessions.
+- Not yet implemented (later sprints): a real email or SMS delivery provider, CSRF protection for cookie-based sessions, secure upload validation, HTTPS termination, backup automation.
 
 ---
 

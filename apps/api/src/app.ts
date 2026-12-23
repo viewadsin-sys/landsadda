@@ -36,6 +36,11 @@ function buildDefaultAuthService(): AuthService {
     accessTtlSeconds: env.JWT_ACCESS_TTL_SECONDS,
     refreshTtlDays: env.JWT_REFRESH_TTL_DAYS,
     bcryptRounds: env.BCRYPT_ROUNDS,
+    otpTtlSeconds: env.OTP_TTL_SECONDS,
+    otpMaxAttempts: env.OTP_MAX_ATTEMPTS,
+    // No email or SMS provider is connected yet. Development returns the
+    // generated code as devCode so local testing works end to end.
+    exposeDevCodes: !env.isProduction,
   });
 }
 

@@ -5,7 +5,9 @@ import type {
   AuditLogEntry,
   AuthRepository,
   CreateUserInput,
+  NewOtp,
   NewRefreshToken,
+  OtpRecord,
   ProfileUpdateData,
   RefreshTokenRecord,
   StoredRole,
@@ -13,6 +15,10 @@ import type {
 
 interface StoredUser extends AccountRecord {
   roleSlugs: string[];
+}
+
+export interface StoredOtp extends OtpRecord {
+  sequence: number;
 }
 
 const roleCatalog: StoredRole[] = [
@@ -54,6 +60,7 @@ export interface InMemoryAuthRepository extends AuthRepository {
   /** Direct access for assertions. */
   users: StoredUser[];
   refreshTokens: Array<RefreshTokenRecord & { replacedById: string | null; familyId: string }>;
+  otps: StoredOtp[];
   auditLogs: AuditLogEntry[];
   addUser(input: {
     name: string;
@@ -87,6 +94,7 @@ function withRoles(user: StoredUser): AccountRecord {
 export function createInMemoryAuthRepository(): InMemoryAuthRepository {
   const users: StoredUser[] = [];
   const refreshTokens: InMemoryAuthRepository['refreshTokens'] = [];
+  const otps: StoredOtp[] = [];
   const auditLogs: AuditLogEntry[] = [];
   let sequence = 0;
 
@@ -101,6 +109,7 @@ export function createInMemoryAuthRepository(): InMemoryAuthRepository {
   return {
     users,
     refreshTokens,
+    otps,
     auditLogs,
 
     addUser(input) {
@@ -142,6 +151,11 @@ export function createInMemoryAuthRepository(): InMemoryAuthRepository {
 
     async findUserByEmail(email) {
       const user = users.find((item) => item.email === email);
+      return user ? withRoles(user) : null;
+    },
+
+    async findUserByPhone(phone) {
+      const user = users.find((item) => item.phone === phone);
       return user ? withRoles(user) : null;
     },
 
@@ -288,6 +302,105 @@ export function createInMemoryAuthRepository(): InMemoryAuthRepository {
           token.revokedAt = at;
         }
       }
+    },
+
+    async createOtp(input: NewOtp) {
+      sequence += 1;
+      otps.push({
+        id: input.id,
+        userId: input.userId,
+        identifier: input.identifier,
+        channel: input.channel,
+        purpose: input.purpose,
+        codeHash: input.codeHash,
+        expiresAt: input.expiresAt,
+        consumedAt: null,
+        attempts: 0,
+        sequence,
+      });
+    },
+
+    async invalidateActiveOtps(identifier, purpose, channel, at) {
+      for (const otp of otps) {
+        if (
+          otp.identifier === identifier &&
+          otp.purpose === purpose &&
+          otp.channel === channel &&
+          otp.consumedAt === null
+        ) {
+          otp.consumedAt = at;
+        }
+      }
+    },
+
+    async findLatestOtp(identifier, purpose, channel) {
+      const matching = otps
+        .filter(
+          (otp) =>
+            otp.identifier === identifier &&
+            otp.purpose === purpose &&
+            otp.channel === channel,
+        )
+        .sort((left, right) => right.sequence - left.sequence);
+
+      const latest = matching[0];
+
+      if (!latest) {
+        return null;
+      }
+
+      const { sequence: _sequence, ...record } = latest;
+      void _sequence;
+      return structuredClone(record);
+    },
+
+    async incrementOtpAttempts(id) {
+      const otp = otps.find((item) => item.id === id);
+
+      if (!otp) {
+        throw new AppError(404, 'NOT_FOUND', 'OTP record was not found.');
+      }
+
+      otp.attempts += 1;
+      return otp.attempts;
+    },
+
+    async consumeOtp(id, at) {
+      const otp = otps.find((item) => item.id === id);
+
+      if (!otp || otp.consumedAt) {
+        return false;
+      }
+
+      otp.consumedAt = at;
+      return true;
+    },
+
+    async verifyEmail(userId, at) {
+      const user = findStoredUser(userId);
+
+      if (!user) {
+        throw new AppError(404, 'USER_NOT_FOUND', 'User account was not found.');
+      }
+
+      user.emailVerifiedAt = at;
+      if (user.status === 'PENDING_VERIFICATION') {
+        user.status = 'ACTIVE';
+      }
+      user.updatedAt = at;
+      return withRoles(user);
+    },
+
+    async verifyPhone(userId, at) {
+      const user = findStoredUser(userId);
+
+      if (!user) {
+        throw new AppError(404, 'USER_NOT_FOUND', 'User account was not found.');
+      }
+
+      user.phoneVerifiedAt = at;
+      user.updatedAt = at;
+      return withRoles(user);
     },
 
     async listRoles() {

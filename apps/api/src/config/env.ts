@@ -55,6 +55,8 @@ const envSchema = z.object({
   JWT_ACCESS_TTL_SECONDS: z.coerce.number().int().min(60).max(86_400).default(900),
   JWT_REFRESH_TTL_DAYS: z.coerce.number().int().min(1).max(365).default(30),
   BCRYPT_ROUNDS: z.coerce.number().int().min(4).max(15).default(12),
+  OTP_TTL_SECONDS: z.coerce.number().int().min(60).max(3600).default(600),
+  OTP_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(10).default(5),
 });
 
 const parsed = envSchema.safeParse(process.env);
@@ -89,6 +91,8 @@ export const env = {
   JWT_ACCESS_TTL_SECONDS: raw.JWT_ACCESS_TTL_SECONDS,
   JWT_REFRESH_TTL_DAYS: raw.JWT_REFRESH_TTL_DAYS,
   BCRYPT_ROUNDS: raw.BCRYPT_ROUNDS,
+  OTP_TTL_SECONDS: raw.OTP_TTL_SECONDS,
+  OTP_MAX_ATTEMPTS: raw.OTP_MAX_ATTEMPTS,
 } as const;
 
 export type Env = typeof env;

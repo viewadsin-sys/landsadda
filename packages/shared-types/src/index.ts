@@ -158,3 +158,37 @@ export interface RoleSummary {
   permissions: string[];
   isSystem: boolean;
 }
+
+/* -------------------------------------------------------------------------- */
+/*                          OTP and password recovery                          */
+/* -------------------------------------------------------------------------- */
+
+export type OtpChannelValue = 'EMAIL' | 'SMS';
+
+export type OtpPurposeValue =
+  | 'EMAIL_VERIFICATION'
+  | 'PHONE_VERIFICATION'
+  | 'PASSWORD_RESET'
+  | 'LOGIN';
+
+export interface OtpRequestResult {
+  requested: true;
+  expiresInSeconds: number;
+  /**
+   * Only returned outside production when the server is configured to expose
+   * development codes. No email or SMS provider is connected yet.
+   */
+  devCode?: string;
+}
+
+export interface OtpVerifyResult {
+  verified: true;
+  purpose: OtpPurposeValue;
+  user: AuthUser;
+  /** Present only for the LOGIN purpose. */
+  tokens?: AuthTokens;
+}
+
+export interface PasswordResetResult {
+  passwordReset: boolean;
+}

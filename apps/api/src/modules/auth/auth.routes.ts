@@ -17,5 +17,10 @@ export function createAuthRouter(service: AuthService, deps: AuthRouterDependenc
   router.post('/logout', deps.rateLimiter, controller.logout);
   router.get('/me', deps.authenticate, controller.me);
 
+  router.post('/otp/request', deps.rateLimiter, controller.requestOtp);
+  router.post('/otp/verify', deps.rateLimiter, controller.verifyOtp);
+  router.post('/forgot-password', deps.rateLimiter, controller.forgotPassword);
+  router.post('/reset-password', deps.rateLimiter, controller.resetPassword);
+
   return router;
 }

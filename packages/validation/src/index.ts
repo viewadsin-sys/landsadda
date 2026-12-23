@@ -135,3 +135,116 @@ export const changePasswordSchema = z
   });
 
 export type ChangePasswordInput = z.infer<typeof changePasswordSchema>;
+
+/* -------------------------------------------------------------------------- */
+/*                          OTP and password recovery                          */
+/* -------------------------------------------------------------------------- */
+
+export const otpChannelSchema = z.enum(['EMAIL', 'SMS']);
+export const otpPurposeSchema = z.enum([
+  'EMAIL_VERIFICATION',
+  'PHONE_VERIFICATION',
+  'PASSWORD_RESET',
+  'LOGIN',
+]);
+
+const otpCodeSchema = z
+  .string()
+  .trim()
+  .regex(/^\d{6}$/, 'Enter the 6-digit code');
+
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const INDIAN_MOBILE_PATTERN = /^(?:\+91|0)?[6-9]\d{9}$/;
+
+/** Checks that purpose, channel and identifier format agree with each other. */
+function refineOtpRequest(
+  value: { identifier: string; channel: 'EMAIL' | 'SMS'; purpose: string },
+  ctx: z.RefinementCtx,
+): void {
+  if (value.purpose === 'EMAIL_VERIFICATION' && value.channel !== 'EMAIL') {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['channel'],
+      message: 'Email verification requires the EMAIL channel',
+    });
+    return;
+  }
+
+  if (value.purpose === 'PHONE_VERIFICATION' && value.channel !== 'SMS') {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['channel'],
+      message: 'Phone verification requires the SMS channel',
+    });
+    return;
+  }
+
+  if (value.channel === 'EMAIL' && !EMAIL_PATTERN.test(value.identifier)) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['identifier'],
+      message: 'Enter a valid email address',
+    });
+  }
+
+  if (
+    value.channel === 'SMS' &&
+    !INDIAN_MOBILE_PATTERN.test(value.identifier.replace(/[\s-]/g, ''))
+  ) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['identifier'],
+      message: 'Enter a valid 10-digit Indian mobile number',
+    });
+  }
+}
+
+/** Purposes handled by POST /auth/otp/request and /auth/otp/verify. */
+export const otpRequestPurposeSchema = z.enum([
+  'EMAIL_VERIFICATION',
+  'PHONE_VERIFICATION',
+  'LOGIN',
+]);
+
+export const otpRequestSchema = z
+  .object({
+    identifier: z
+      .string()
+      .trim()
+      .min(5, 'Enter an email address or mobile number')
+      .max(254, 'Identifier is too long'),
+    channel: otpChannelSchema,
+    purpose: otpRequestPurposeSchema,
+  })
+  .superRefine(refineOtpRequest);
+
+export type OtpRequestInput = z.infer<typeof otpRequestSchema>;
+
+export const otpVerifySchema = z
+  .object({
+    identifier: z
+      .string()
+      .trim()
+      .min(5, 'Enter an email address or mobile number')
+      .max(254, 'Identifier is too long'),
+    channel: otpChannelSchema,
+    purpose: otpRequestPurposeSchema,
+    code: otpCodeSchema,
+  })
+  .superRefine(refineOtpRequest);
+
+export type OtpVerifyInput = z.infer<typeof otpVerifySchema>;
+
+export const forgotPasswordSchema = z.object({
+  email: emailSchema,
+});
+
+export type ForgotPasswordInput = z.infer<typeof forgotPasswordSchema>;
+
+export const resetPasswordSchema = z.object({
+  email: emailSchema,
+  code: otpCodeSchema,
+  newPassword: passwordSchema,
+});
+
+export type ResetPasswordInput = z.infer<typeof resetPasswordSchema>;

@@ -1,9 +1,13 @@
 import type { AuthSession, LogoutResult } from '@landsadda/shared-types';
 import {
+  forgotPasswordSchema,
   loginSchema,
   logoutSchema,
+  otpRequestSchema,
+  otpVerifySchema,
   refreshTokenSchema,
   registerSchema,
+  resetPasswordSchema,
 } from '@landsadda/validation';
 import type { Request, Response } from 'express';
 import { sendSuccess } from '../../utils/api-response';
@@ -55,6 +59,34 @@ export function createAuthController(service: AuthService) {
     me: asyncHandler(async (req: Request, res: Response): Promise<void> => {
       const user = await service.getProfile(req.user!.id);
       sendSuccess(res, user);
+    }),
+
+    /** POST /auth/otp/request */
+    requestOtp: asyncHandler(async (req: Request, res: Response): Promise<void> => {
+      const input = otpRequestSchema.parse(req.body);
+      const result = await service.requestOtp(input, buildRequestContext(req, res));
+      sendSuccess(res, result);
+    }),
+
+    /** POST /auth/otp/verify */
+    verifyOtp: asyncHandler(async (req: Request, res: Response): Promise<void> => {
+      const input = otpVerifySchema.parse(req.body);
+      const result = await service.verifyOtp(input, buildRequestContext(req, res));
+      sendSuccess(res, result);
+    }),
+
+    /** POST /auth/forgot-password */
+    forgotPassword: asyncHandler(async (req: Request, res: Response): Promise<void> => {
+      const input = forgotPasswordSchema.parse(req.body);
+      const result = await service.forgotPassword(input, buildRequestContext(req, res));
+      sendSuccess(res, result);
+    }),
+
+    /** POST /auth/reset-password */
+    resetPassword: asyncHandler(async (req: Request, res: Response): Promise<void> => {
+      const input = resetPasswordSchema.parse(req.body);
+      const result = await service.resetPassword(input, buildRequestContext(req, res));
+      sendSuccess(res, result);
     }),
   };
 }

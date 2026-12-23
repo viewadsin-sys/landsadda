@@ -1,6 +1,6 @@
 # LANDSADDA API — v1
 
-**Status:** Sprint 1 foundation + Sprint 2 authentication, roles, permissions and profile. The endpoints under **Implemented** are live. The endpoints under **Planned** describe the agreed contract and are not available yet.
+**Status:** Sprint 1 foundation + Sprint 2 authentication, roles, permissions, profile, OTP verification and password recovery. The endpoints under **Implemented** are live. The endpoints under **Planned** describe the agreed contract and are not available yet.
 
 | Environment | Base URL |
 | --- | --- |
@@ -71,6 +71,9 @@ Paginated endpoints will add `meta.pagination`:
 | 401 | `INVALID_REFRESH_TOKEN` / `REFRESH_TOKEN_EXPIRED` | Refresh token is unknown, revoked (unused) or expired. |
 | 401 | `REFRESH_TOKEN_REUSED` | An already-used refresh token was sent. The whole token family is revoked. |
 | 401 | `INVALID_CURRENT_PASSWORD` | Current password is wrong on password change. |
+| 400 | `INVALID_OTP` | OTP or reset code is wrong, already used, or no code exists. |
+| 400 | `OTP_EXPIRED` | OTP or reset code has expired. |
+| 429 | `OTP_ATTEMPTS_EXCEEDED` | Too many wrong codes. Request a new code. |
 | 403 | `FORBIDDEN` / `CORS_ORIGIN_DENIED` | Role or origin is not allowed. |
 | 403 | `ACCOUNT_INACTIVE` | Account status is not `ACTIVE`. |
 | 403 | `AGENT_PROFILE_FORBIDDEN` | A non-agent user tried to change agent profile fields. |
@@ -268,6 +271,103 @@ Body:
 
 Errors: `401 INVALID_CURRENT_PASSWORD`, `422 VALIDATION_ERROR`.
 
+### Password recovery and OTP
+
+No email or SMS provider is connected in Sprint 2. The service hands each code to a delivery adapter, and the default adapter logs it. Outside production, the API also returns the code as `devCode` so local testing works end to end. In production `devCode` is never returned and the code is not logged.
+
+Code rules:
+
+- Six random digits, valid for `OTP_TTL_SECONDS` (default 600 seconds, 10 minutes).
+- Stored only as an HMAC-SHA256 hash keyed with `JWT_REFRESH_SECRET`. The identifier, purpose and code are bound into the hash.
+- Requesting a new code invalidates every earlier unconsumed code for the same identifier, channel and purpose.
+- A code is single use. Five wrong tries (the `OTP_MAX_ATTEMPTS` value) lock it with `429 OTP_ATTEMPTS_EXCEEDED`. Request a new code to retry.
+- Email identifiers are normalised to lowercase. Phone identifiers are normalised to `+91XXXXXXXXXX`.
+- `POST /auth/forgot-password` and `POST /auth/otp/request` always return the same `200` body for known and unknown identifiers. This stops account enumeration.
+
+#### `POST /api/v1/auth/forgot-password`
+
+Body: `{ "email": "asha@example.com" }`
+
+For an active account, creates a `PASSWORD_RESET` code and sends it to the account email address. For an unknown, deleted or inactive account, it creates nothing and returns the same body.
+
+```json
+{
+  "success": true,
+  "data": { "requested": true, "expiresInSeconds": 600, "devCode": "123456" },
+  "meta": { "requestId": "…", "timestamp": "…" }
+}
+```
+
+`devCode` appears only in non-production when `exposeDevCodes` is on (the default for `pnpm dev`). Errors: `422 VALIDATION_ERROR`, `429 RATE_LIMITED`.
+
+#### `POST /api/v1/auth/reset-password`
+
+Body:
+
+```json
+{ "email": "asha@example.com", "code": "123456", "newPassword": "N3wStrongPassword" }
+```
+
+Checks the newest `PASSWORD_RESET` code, consumes it, replaces the password hash and revokes **all** refresh tokens for the user. `newPassword` follows the password rules.
+
+```json
+{ "success": true, "data": { "passwordReset": true }, "meta": { "requestId": "…", "timestamp": "…" } }
+```
+
+Errors: `400 INVALID_OTP`, `400 OTP_EXPIRED`, `429 OTP_ATTEMPTS_EXCEEDED`, `403 ACCOUNT_INACTIVE`, `422 VALIDATION_ERROR`. An unknown email returns `400 INVALID_OTP`, the same as a wrong code.
+
+#### `POST /api/v1/auth/otp/request`
+
+Body: `{ "identifier": "asha@example.com", "channel": "EMAIL", "purpose": "EMAIL_VERIFICATION" }`
+
+| `purpose` | Allowed `channel` | Identifier | Effect after verification |
+| --- | --- | --- | --- |
+| `EMAIL_VERIFICATION` | `EMAIL` | Account email | Sets `emailVerifiedAt`; activates a `PENDING_VERIFICATION` account. |
+| `PHONE_VERIFICATION` | `SMS` | Account phone | Sets `phoneVerifiedAt`. |
+| `LOGIN` | `EMAIL` or `SMS` | Account email or phone | Returns a full session (tokens) like login. |
+
+Codes are issued only for accounts that exist, are not deleted, and are `ACTIVE` (or `PENDING_VERIFICATION` for verification purposes). Otherwise the response is the same generic `200` body without `devCode`.
+
+Response: `{ "requested": true, "expiresInSeconds": 600, "devCode": "123456" }` (same rules for `devCode` as forgot-password).
+
+Errors: `422 VALIDATION_ERROR` (wrong channel for the purpose, bad email or mobile format), `429 RATE_LIMITED`.
+
+#### `POST /api/v1/auth/otp/verify`
+
+Body:
+
+```json
+{
+  "identifier": "asha@example.com",
+  "channel": "EMAIL",
+  "purpose": "LOGIN",
+  "code": "123456"
+}
+```
+
+For verification purposes the response carries the updated user. For `LOGIN` it also carries `tokens`, so the client is signed in:
+
+```json
+{
+  "success": true,
+  "data": {
+    "verified": true,
+    "purpose": "LOGIN",
+    "user": { "id": "uuid", "email": "asha@example.com", "lastLoginAt": "2026-12-23T10:00:00.000Z" },
+    "tokens": {
+      "accessToken": "eyJhbGciOi…",
+      "refreshToken": "opaque-random-token",
+      "tokenType": "Bearer",
+      "accessTokenExpiresIn": 900,
+      "refreshTokenExpiresAt": "2027-01-22T10:00:00.000Z"
+    }
+  },
+  "meta": { "requestId": "…", "timestamp": "…" }
+}
+```
+
+Errors: `400 INVALID_OTP`, `400 OTP_EXPIRED`, `429 OTP_ATTEMPTS_EXCEEDED`, `403 ACCOUNT_INACTIVE`, `422 VALIDATION_ERROR`.
+
 ### Roles and permissions
 
 Roles are seeded in the database (`super-admin`, `admin`, `manager`, `agent`, `user`) and hold a JSON array of permission strings in `roles.permissions`. `*` grants every permission and is reserved for `super-admin`.
@@ -302,7 +402,7 @@ Errors: `401 UNAUTHORIZED`, `403 FORBIDDEN`.
 
 ### Audit log
 
-The API writes audit records to `audit_logs` for: `auth.register`, `auth.login`, `auth.logout`, `auth.refresh_token_reused`, `user.profile_updated`, `user.password_changed`. Entries store the user id, action, entity, IP address, user agent, request id and non-sensitive new values. A failed audit write is logged but does not fail the request.
+The API writes audit records to `audit_logs` for: `auth.register`, `auth.login`, `auth.login_otp`, `auth.logout`, `auth.refresh_token_reused`, `auth.otp_requested`, `auth.email_verified`, `auth.phone_verified`, `auth.password_reset_requested`, `auth.password_reset`, `user.profile_updated`, `user.password_changed`. Entries store the user id, action, entity, IP address, user agent, request id and non-sensitive new values. Codes and passwords are never written to the audit log. A failed audit write is logged but does not fail the request.
 
 ## Planned endpoints
 
@@ -310,7 +410,6 @@ These are part of the product contract and will be implemented in the listed spr
 
 | Area | Endpoints | Sprint |
 | --- | --- | --- |
-| Password recovery and OTP | `POST /auth/forgot-password`, `POST /auth/reset-password`, `POST /auth/otp/request`, `POST /auth/otp/verify` | Next auth increment |
 | Users | `GET/POST/DELETE /users/me/favorites`, `GET /users/me/enquiries`, `GET /users/me/saved-searches`, `GET /users/me/recently-viewed` | 3 |
 | Properties (public) | `GET /properties`, `GET /properties/featured`, `GET /properties/latest`, `GET /properties/:slug` | 3–4 |
 | Properties (management) | `POST /properties`, `PATCH /properties/:id`, `DELETE /properties/:id`, `POST /properties/:id/images`, `POST /properties/:id/submit`, `POST /properties/:id/publish`, `POST /properties/:id/approve`, `POST /properties/:id/reject`, `POST /properties/:id/status`, `POST /properties/:id/assign` | 3 |
@@ -337,4 +436,4 @@ These are part of the product contract and will be implemented in the listed spr
 - Error handling: `apps/api/src/middleware/error-handler.ts`
 - Shared contracts: `packages/shared-types/src/index.ts`
 - Shared validation: `packages/validation/src/index.ts`
-- Tests: `apps/api/tests/health.test.ts`, `apps/api/tests/auth.test.ts`
+- Tests: `apps/api/tests/health.test.ts`, `apps/api/tests/auth.test.ts`, `apps/api/tests/otp.test.ts`

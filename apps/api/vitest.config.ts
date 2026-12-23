@@ -15,6 +15,8 @@ export default defineConfig({
       JWT_ACCESS_TTL_SECONDS: '900',
       JWT_REFRESH_TTL_DAYS: '30',
       BCRYPT_ROUNDS: '4',
+      OTP_TTL_SECONDS: '600',
+      OTP_MAX_ATTEMPTS: '5',
       AUTH_RATE_LIMIT_MAX: '1000',
     },
   },
