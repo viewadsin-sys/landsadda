@@ -1,6 +1,6 @@
 # LANDSADDA API — v1
 
-**Status:** Sprint 1 foundation + Sprint 2 authentication, roles, permissions, profile, OTP verification and password recovery + Sprint 3 property management core (in progress). The endpoints under **Implemented** are live. The endpoints under **Planned** describe the agreed contract and are not available yet.
+**Status:** Sprint 1 foundation + Sprint 2 authentication, roles, permissions, profile, OTP verification and password recovery + Sprint 3 property management (CRUD, approval workflow, public read API, Cloudinary image and document uploads, favorites and saved searches). The endpoints under **Implemented** are live. The endpoints under **Planned** describe the agreed contract and are not available yet.
 
 | Environment | Base URL |
 | --- | --- |
@@ -75,7 +75,14 @@ Paginated endpoints will add `meta.pagination`:
 | 400 | `OTP_EXPIRED` | OTP or reset code has expired. |
 | 429 | `OTP_ATTEMPTS_EXCEEDED` | Too many wrong codes. Request a new code. |
 | 400 | `INVALID_PROPERTY_TYPE` / `INVALID_LOCATION` / `INVALID_DEVELOPER` / `INVALID_AMENITY` / `INVALID_AGENT` | A property reference or agent is invalid. |
+| 400 | `FILE_REQUIRED` / `INVALID_FILE` / `INVALID_UPLOAD` | Upload has no file, the file is empty, or it uses the wrong field. |
 | 404 | `PROPERTY_NOT_FOUND` | Property does not exist or is not available. |
+| 404 | `IMAGE_NOT_FOUND` / `DOCUMENT_NOT_FOUND` / `SAVED_SEARCH_NOT_FOUND` | Media item or saved search does not exist or is not available to the caller. |
+| 409 | `SAVED_SEARCH_LIMIT_REACHED` | The user already has 50 saved searches. |
+| 413 | `FILE_TOO_LARGE` | Image is over 5 MB or document is over 10 MB. |
+| 415 | `UNSUPPORTED_MEDIA_TYPE` | File type is not allowed, or the file contents do not match the declared type. |
+| 502 | `MEDIA_STORAGE_ERROR` | Cloudinary rejected a request or could not be reached. |
+| 503 | `MEDIA_NOT_CONFIGURED` | Cloudinary keys are not set on the server. |
 | 409 | `INVALID_STATUS_TRANSITION` | The property workflow step is not allowed from the current status. |
 | 409 | `SLUG_CONFLICT` | A unique slug could not be generated from the title. |
 | 403 | `FORBIDDEN` / `CORS_ORIGIN_DENIED` | Role or origin is not allowed. |
@@ -87,7 +94,7 @@ Paginated endpoints will add `meta.pagination`:
 | 422 | `VALIDATION_ERROR` | Zod validation failed; see `details`. |
 | 429 | `RATE_LIMITED` | Too many requests. |
 | 500 | `INTERNAL_SERVER_ERROR` / `ROLE_NOT_CONFIGURED` | Unexpected server error or missing seed data. |
-| 503 | — | Used only by the readiness endpoint, which keeps its `data` body. |
+| 503 | — | Used by the readiness endpoint, which keeps its `data` body. |
 
 ## Implemented endpoints
 
@@ -406,7 +413,7 @@ Errors: `401 UNAUTHORIZED`, `403 FORBIDDEN`.
 
 ### Audit log
 
-The API writes audit records to `audit_logs` for: `auth.register`, `auth.login`, `auth.login_otp`, `auth.logout`, `auth.refresh_token_reused`, `auth.otp_requested`, `auth.email_verified`, `auth.phone_verified`, `auth.password_reset_requested`, `auth.password_reset`, `user.profile_updated`, `user.password_changed`. Entries store the user id, action, entity, IP address, user agent, request id and non-sensitive new values. Codes and passwords are never written to the audit log. A failed audit write is logged but does not fail the request.
+The API writes audit records to `audit_logs` for: `auth.register`, `auth.login`, `auth.login_otp`, `auth.logout`, `auth.refresh_token_reused`, `auth.otp_requested`, `auth.email_verified`, `auth.phone_verified`, `auth.password_reset_requested`, `auth.password_reset`, `user.profile_updated`, `user.password_changed`, `property.created`, `property.updated`, `property.deleted`, `property.submitted`, `property.approved`, `property.rejected`, `property.published`, `property.status_changed`, `property.assigned`, `property.image_uploaded`, `property.image_deleted`, `property.document_uploaded`, `property.document_deleted`, `favorite.added`, `favorite.removed`, `saved_search.created`, `saved_search.updated`, `saved_search.deleted`. Entries store the user id, action, entity, IP address, user agent, request id and non-sensitive new values. Codes and passwords are never written to the audit log. A failed audit write is logged but does not fail the request.
 
 ### Properties
 
@@ -471,14 +478,117 @@ Required: `title`, `description`, `propertyTypeId`, `listingType`, `price`, `are
 
 Rules: title 5–200 characters, description 20–50000, address 5–500, price and area greater than zero, latitude −90..90, longitude −180..180, at most 50 amenities and 50 specifications with unique names. Provide latitude and longitude together. On `PATCH`, send both together, and set both to `null` to clear them. Property types must exist and be active. Invalid relations return `400` with `INVALID_PROPERTY_TYPE`, `INVALID_LOCATION`, `INVALID_DEVELOPER`, `INVALID_AMENITY` or `INVALID_AGENT`. Invalid workflow steps return `409 INVALID_STATUS_TRANSITION`. Audit entries: `property.created`, `property.updated`, `property.deleted`, `property.submitted`, `property.approved`, `property.rejected`, `property.published`, `property.status_changed`, `property.assigned`.
 
+#### Property media
+
+All media routes require `Authorization: Bearer <accessToken>`. Uploads use `multipart/form-data` with one file in the `file` field. Images and documents are stored in Cloudinary. Set `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` and optional `CLOUDINARY_FOLDER` (default `landsadda`) to enable uploads. Without the keys, upload, delete and private-document download return `503 MEDIA_NOT_CONFIGURED`.
+
+Access:
+
+- Upload and delete need `properties.update`. An assigned agent with `properties.update.assigned` can change media only while the property is `DRAFT`, `PENDING_APPROVAL` or `REJECTED`; other statuses return `409 INVALID_STATUS_TRANSITION`.
+- List and download need `properties.read`, or `properties.read.assigned` for the assigned agent.
+- Unknown properties return `404 PROPERTY_NOT_FOUND`.
+
+File rules:
+
+- Images: JPEG, PNG or WebP, maximum 5 MB. Cloudinary limits images to 2000 × 2000 px with automatic quality.
+- Documents: PDF, DOC, DOCX, JPEG, PNG or WebP, maximum 10 MB.
+- The API checks file size, declared MIME type and file signature (magic bytes). Wrong types return `415 UNSUPPORTED_MEDIA_TYPE`; oversized files return `413 FILE_TOO_LARGE`; empty files return `400 INVALID_FILE`. Multipart field and size errors from the upload middleware return `400 INVALID_UPLOAD` or `413 FILE_TOO_LARGE`.
+- The first image of a property becomes primary. Uploading with `isPrimary=true` makes the new image primary and clears the old primary. Deleting the primary image promotes the next image by `sortOrder`.
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| `POST` | `/api/v1/properties/:id/images` | Upload an image. Fields: `file` (required), `altText` (max 255), `caption` (max 255), `isPrimary` (`true`/`false`), `sortOrder` (0–9999). Returns `201` with a `PropertyImageSummary`. |
+| `DELETE` | `/api/v1/properties/:id/images/:imageId` | Delete the Cloudinary asset and the row. Returns `{ "deleted": true }`. |
+| `POST` | `/api/v1/properties/:id/documents` | Upload a document. Fields: `file` (required), `title` (2–200, required), `type` (`BROCHURE`, `APPROVAL_CERTIFICATE`, `LAYOUT_PLAN`, `FLOOR_PLAN`, `LEGAL_DOCUMENT`, `OTHER`; default `OTHER`), `isPublic` (`true`/`false`; default `false`), `sortOrder` (0–9999). Returns `201` with a document summary. |
+| `GET` | `/api/v1/properties/:id/documents` | List all documents of the property for management. Public property detail never includes documents. |
+| `GET` | `/api/v1/properties/:id/documents/:documentId/download` | Return `{ "url": "…", "expiresInSeconds": 300 }` for a signed private-document URL, or `{ "url": "…", "expiresInSeconds": null }` for a public document. |
+| `DELETE` | `/api/v1/properties/:id/documents/:documentId` | Delete the Cloudinary asset and the row. Returns `{ "deleted": true }`. |
+
+Private documents are uploaded to Cloudinary as `raw` assets with delivery type `authenticated`; public documents use `upload`. Document response shape:
+
+```json
+{
+  "id": "uuid",
+  "propertyId": "uuid",
+  "title": "DTCP Approval Certificate",
+  "type": "LEGAL_DOCUMENT",
+  "isPublic": false,
+  "sortOrder": 0,
+  "createdAt": "2026-06-01T10:00:00.000Z",
+  "updatedAt": "2026-06-01T10:00:00.000Z"
+}
+```
+
+Document responses never include the stored URL. Get a URL through the download endpoint. If Cloudinary fails on upload or delete, the API returns `502 MEDIA_STORAGE_ERROR`: a failed upload leaves no database row, and a failed delete keeps the row so the caller can retry. Audit entries: `property.image_uploaded`, `property.image_deleted`, `property.document_uploaded`, `property.document_deleted`.
+
+### Favorites
+
+All favorites routes require authentication and the `favorites.manage` permission (granted to the `user` role).
+
+#### `GET /api/v1/users/me/favorites`
+
+Returns the caller's favorites of **published** properties, newest first. Sold, rented, archived, draft or deleted properties are left out. `data` is an array of `{ favoritedAt, property }`, where `property` is a `PropertySummary`. Pagination: `page` (default 1), `limit` (default 12, max 48) in `meta.pagination`.
+
+#### `POST /api/v1/users/me/favorites`
+
+Body: `{ "propertyId": "uuid" }`. Only published properties can be favorited; others return `404 PROPERTY_NOT_FOUND`. The first request returns `201`:
+
+```json
+{ "success": true, "data": { "favorited": true, "favoritedAt": "2026-06-01T10:00:00.000Z", "created": true }, "meta": { "requestId": "…", "timestamp": "…" } }
+```
+
+Adding a property that is already in the caller's favorites returns `200` with `"created": false` and the original `favoritedAt`. Errors: `404 PROPERTY_NOT_FOUND`, `422 VALIDATION_ERROR`.
+
+#### `DELETE /api/v1/users/me/favorites/:propertyId`
+
+Idempotent. Returns `200` with `{ "removed": true }` when the favorite existed, or `{ "removed": false }` when it did not. One user cannot remove another user's favorite.
+
+Audit entries: `favorite.added`, `favorite.removed`.
+
+### Saved searches
+
+All saved search routes require authentication and the `saved_searches.manage` permission (granted to the `user` role). Each saved search belongs to the caller; another user's id returns `404 SAVED_SEARCH_NOT_FOUND`. A user can keep up to 50 saved searches; one more returns `409 SAVED_SEARCH_LIMIT_REACHED`.
+
+A saved search has this shape:
+
+```json
+{
+  "id": "uuid",
+  "name": "Shadnagar plots under 50 lakh",
+  "filters": {
+    "q": "Shadnagar",
+    "category": "OPEN_PLOTS",
+    "minPrice": 1000000,
+    "maxPrice": 5000000,
+    "sort": "price_asc"
+  },
+  "alertEnabled": false,
+  "lastNotifiedAt": null,
+  "createdAt": "2026-06-01T10:00:00.000Z",
+  "updatedAt": "2026-06-01T10:00:00.000Z"
+}
+```
+
+`filters` accepts only these optional keys: `q` (1–120 characters), `category`, `listingType`, `propertyTypeId` (UUID), `locationId` (UUID), `minPrice`, `maxPrice`, `minArea`, `maxArea` (numbers ≥ 0), `facing`, `approvalType`, `featured` (boolean) and `sort`. Unknown keys return `422 VALIDATION_ERROR`. `maxPrice` must be at least `minPrice`, and `maxArea` at least `minArea`. Filters are stored as JSON.
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| `GET` | `/api/v1/users/me/saved-searches` | List the caller's saved searches, newest first. `page` (default 1), `limit` (default 20, max 50) in `meta.pagination`. |
+| `POST` | `/api/v1/users/me/saved-searches` | Body `{ "name": "…", "filters": { … }, "alertEnabled": false }`. `name` is 2–160 characters; `alertEnabled` defaults to `false`. Returns `201`. |
+| `GET` | `/api/v1/users/me/saved-searches/:id` | Read one saved search. |
+| `PATCH` | `/api/v1/users/me/saved-searches/:id` | Change `name`, `filters` and/or `alertEnabled`. An empty body returns `422`. |
+| `DELETE` | `/api/v1/users/me/saved-searches/:id` | Delete the saved search. Returns `{ "deleted": true }`. |
+| `GET` | `/api/v1/users/me/saved-searches/:id/results` | Run the stored filters through the public property list (published properties only). `page` (default 1), `limit` (default 12, max 48) in `meta.pagination`. Sort defaults to `newest` when the saved search has no `sort`. |
+
+`alertEnabled` is stored for later notification work; sending alerts is not part of Sprint 3. Audit entries: `saved_search.created`, `saved_search.updated`, `saved_search.deleted`.
+
 ## Planned endpoints
 
 These are part of the product contract and will be implemented in the listed sprint. They are **not** available yet.
 
 | Area | Endpoints | Sprint |
 | --- | --- | --- |
-| Users | `GET/POST/DELETE /users/me/favorites`, `GET /users/me/saved-searches`, `GET /users/me/enquiries`, `GET /users/me/recently-viewed` | 3 (remaining) |
-| Property media | `POST /properties/:id/images` and `POST /properties/:id/documents` with Cloudinary uploads | 3 (remaining) |
+| Users | `GET /users/me/enquiries`, `GET /users/me/recently-viewed`, property view tracking | 4–5 |
 | Properties (search expansion) | Full location-hierarchy filter, autocomplete and shareable search URLs | 4 |
 | Locations | `GET /locations`, `GET /locations/:slug`, admin CRUD under `/admin/locations` | 4 |
 | Developers | `GET /developers`, `GET /developers/:slug`, admin CRUD under `/admin/developers` | 4 |
@@ -499,8 +609,11 @@ These are part of the product contract and will be implemented in the listed spr
 - App wiring: `apps/api/src/app.ts`
 - Health module: `apps/api/src/modules/health/`
 - Identity modules: `apps/api/src/modules/auth/`, `apps/api/src/modules/users/`, `apps/api/src/modules/roles/`
+- Property module: `apps/api/src/modules/properties/`
+- Media modules: `apps/api/src/modules/media/` (routes, service, Prisma repository, Cloudinary storage adapter)
+- Engagement modules: `apps/api/src/modules/favorites/`, `apps/api/src/modules/saved-searches/`
 - Auth middleware: `apps/api/src/middleware/authenticate.ts`
 - Error handling: `apps/api/src/middleware/error-handler.ts`
 - Shared contracts: `packages/shared-types/src/index.ts`
 - Shared validation: `packages/validation/src/index.ts`
-- Tests: `apps/api/tests/health.test.ts`, `apps/api/tests/auth.test.ts`, `apps/api/tests/otp.test.ts`, `apps/api/tests/properties.test.ts`, `apps/api/tests/properties.repository.test.ts`, `apps/api/tests/properties.repository.mysql.test.ts`
+- Tests: `apps/api/tests/health.test.ts`, `apps/api/tests/auth.test.ts`, `apps/api/tests/otp.test.ts`, `apps/api/tests/properties.test.ts`, `apps/api/tests/properties.repository.test.ts`, `apps/api/tests/properties.repository.mysql.test.ts`, `apps/api/tests/media.test.ts`, `apps/api/tests/favorites.test.ts`, `apps/api/tests/saved-searches.test.ts`, `apps/api/tests/engagement.repository.test.ts`, `apps/api/tests/cloudinary.storage.test.ts`

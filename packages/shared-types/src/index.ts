@@ -326,3 +326,84 @@ export interface PropertyDetail extends PropertySummary {
 export interface PropertyDeleteResult {
   deleted: boolean;
 }
+
+/* -------------------------------------------------------------------------- */
+/*                            Property media                                  */
+/* -------------------------------------------------------------------------- */
+
+export type DocumentTypeValue =
+  | 'BROCHURE'
+  | 'APPROVAL_CERTIFICATE'
+  | 'LAYOUT_PLAN'
+  | 'FLOOR_PLAN'
+  | 'LEGAL_DOCUMENT'
+  | 'OTHER';
+
+export interface PropertyDocumentSummary {
+  id: string;
+  propertyId: string;
+  title: string;
+  type: DocumentTypeValue;
+  isPublic: boolean;
+  sortOrder: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DocumentDownloadResult {
+  /** Direct URL for public documents, or a short-lived signed URL for private documents. */
+  url: string;
+  /** Lifetime of a signed private URL in seconds. Null for public documents. */
+  expiresInSeconds: number | null;
+}
+
+export interface MediaDeleteResult {
+  deleted: boolean;
+}
+
+/* -------------------------------------------------------------------------- */
+/*                          Favorites and saved searches                      */
+/* -------------------------------------------------------------------------- */
+
+export interface FavoriteItem {
+  favoritedAt: string;
+  property: PropertySummary;
+}
+
+export interface FavoriteAddResult {
+  favorited: boolean;
+  favoritedAt: string;
+  /** False when the property was already in the user's favorites. */
+  created: boolean;
+}
+
+export interface FavoriteRemoveResult {
+  /** False when the property was not in the user's favorites. */
+  removed: boolean;
+}
+
+export interface SavedSearchFilters {
+  q?: string;
+  category?: PropertyCategoryValue;
+  listingType?: ListingTypeValue;
+  propertyTypeId?: string;
+  locationId?: string;
+  minPrice?: number;
+  maxPrice?: number;
+  minArea?: number;
+  maxArea?: number;
+  facing?: FacingValue;
+  approvalType?: ApprovalTypeValue;
+  featured?: boolean;
+  sort?: PropertySortValue;
+}
+
+export interface SavedSearchSummary {
+  id: string;
+  name: string;
+  filters: SavedSearchFilters;
+  alertEnabled: boolean;
+  lastNotifiedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}

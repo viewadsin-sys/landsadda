@@ -8,7 +8,7 @@ import type {
   PropertyUpdateData,
 } from './properties.types';
 
-const PROPERTY_INCLUDE = {
+export const PROPERTY_INCLUDE = {
   propertyType: { select: { id: true, name: true, slug: true } },
   location: { select: { id: true, name: true, slug: true } },
   developer: { select: { id: true, name: true, slug: true } },
@@ -21,7 +21,7 @@ const PROPERTY_INCLUDE = {
 
 type PropertyWithRelations = Prisma.PropertyGetPayload<{ include: typeof PROPERTY_INCLUDE }>;
 
-function toPropertyRecord(property: PropertyWithRelations): PropertyRecord {
+export function toPropertyRecord(property: PropertyWithRelations): PropertyRecord {
   return {
     id: property.id,
     title: property.title,

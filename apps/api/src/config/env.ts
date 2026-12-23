@@ -57,6 +57,29 @@ const envSchema = z.object({
   BCRYPT_ROUNDS: z.coerce.number().int().min(4).max(15).default(12),
   OTP_TTL_SECONDS: z.coerce.number().int().min(60).max(3600).default(600),
   OTP_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(10).default(5),
+  CLOUDINARY_CLOUD_NAME: z.preprocess(emptyToUndefined, z.string().trim().min(1).optional()),
+  CLOUDINARY_API_KEY: z.preprocess(emptyToUndefined, z.string().trim().min(1).optional()),
+  CLOUDINARY_API_SECRET: z.preprocess(emptyToUndefined, z.string().trim().min(1).optional()),
+  CLOUDINARY_FOLDER: z.preprocess(
+    emptyToUndefined,
+    z
+      .string()
+      .trim()
+      .regex(/^[A-Za-z0-9_/-]+$/, 'CLOUDINARY_FOLDER may contain letters, numbers, _, / and - only')
+      .default('landsadda'),
+  ),
+}).superRefine((value, ctx) => {
+  const names = ['CLOUDINARY_CLOUD_NAME', 'CLOUDINARY_API_KEY', 'CLOUDINARY_API_SECRET'] as const;
+  const present = names.filter((name) => value[name] !== undefined);
+
+  if (present.length > 0 && present.length < names.length) {
+    const missing = names.find((name) => value[name] === undefined);
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: [missing ?? 'CLOUDINARY_CLOUD_NAME'],
+      message: 'Set CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY and CLOUDINARY_API_SECRET together',
+    });
+  }
 });
 
 const parsed = envSchema.safeParse(process.env);
@@ -93,6 +116,16 @@ export const env = {
   BCRYPT_ROUNDS: raw.BCRYPT_ROUNDS,
   OTP_TTL_SECONDS: raw.OTP_TTL_SECONDS,
   OTP_MAX_ATTEMPTS: raw.OTP_MAX_ATTEMPTS,
+  /** Null when media uploads are not configured. */
+  cloudinary:
+    raw.CLOUDINARY_CLOUD_NAME && raw.CLOUDINARY_API_KEY && raw.CLOUDINARY_API_SECRET
+      ? {
+          cloudName: raw.CLOUDINARY_CLOUD_NAME,
+          apiKey: raw.CLOUDINARY_API_KEY,
+          apiSecret: raw.CLOUDINARY_API_SECRET,
+          folder: raw.CLOUDINARY_FOLDER,
+        }
+      : null,
 } as const;
 
 export type Env = typeof env;

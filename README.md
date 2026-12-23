@@ -2,7 +2,7 @@
 
 **Find. Compare. Invest.**
 
-LANDSADDA is a premium real estate discovery platform for Hyderabad and Telangana. This repository is a pnpm monorepo and currently contains **Sprint 1: Project Foundation and Configuration**, **Sprint 2: Authentication and User Management** and the core of **Sprint 3: Property Management** (in progress).
+LANDSADDA is a premium real estate discovery platform for Hyderabad and Telangana. This repository is a pnpm monorepo and currently contains **Sprint 1: Project Foundation and Configuration**, **Sprint 2: Authentication and User Management** and **Sprint 3: Property Management** (CRUD, approval workflow, public read API, Cloudinary media uploads, favorites and saved searches).
 
 > Sprints 1–3 deliver a working base, secure identity and property management API, not the full product. Search expansion, enquiries, dashboards, the full public website and WordPress integration are built in later sprints. See [Roadmap](#roadmap).
 
@@ -35,16 +35,19 @@ LANDSADDA is a premium real estate discovery platform for Hyderabad and Telangan
 
 Not in Sprint 2: a real email or SMS provider (codes are logged in development and returned as `devCode` outside production), CSRF cookies for browser sessions, and admin user management screens.
 
-### Sprint 3 (in progress) adds
+### Sprint 3 adds
 
 - **Property CRUD:** `POST /properties`, `PATCH /properties/:id`, soft `DELETE /properties/:id` and `GET /properties/id/:id` for management views. Category mirrors the property type. Slugs are generated from the title and kept unique.
 - **Approval workflow:** `submit`, `approve`, `reject` (with reason), `publish`, `assign` to an active agent, and `status` changes to `SOLD`, `RENTED` or `ARCHIVED`. Invalid steps return `409 INVALID_STATUS_TRANSITION`.
 - **Public read API:** `GET /properties` with filters (`q`, category, listing type, type, location, price range, area range, facing, approval type, featured), sorting and pagination in `meta.pagination`; `GET /properties/featured`; `GET /properties/latest`; `GET /properties/:slug` returns published properties only.
 - **RBAC:** permissions for create, read, update, update assigned, delete, submit, approve and publish. Assigned agents can read and edit assigned properties only in editable statuses. Only active users with the `agent` role can be assigned.
+- **Media uploads (Cloudinary):** `POST /properties/:id/images` accepts JPEG, PNG or WebP files up to 5 MB; the first image becomes primary, `isPrimary=true` switches primary, and deleting the primary promotes the next image. `POST /properties/:id/documents` accepts PDF, DOC, DOCX, JPEG, PNG or WebP files up to 10 MB with a title and document type; documents are private by default. `GET /properties/:id/documents` lists them for management and `GET /properties/:id/documents/:documentId/download` returns a 5-minute signed Cloudinary URL for private documents, or the direct URL for public documents. `DELETE` routes remove the Cloudinary asset and the row. The API checks size, declared MIME type and file signature. Without Cloudinary keys, upload and private download return `503 MEDIA_NOT_CONFIGURED`; Cloudinary failures return `502 MEDIA_STORAGE_ERROR`.
+- **Favorites:** `GET /users/me/favorites` lists the caller's favorited published properties with pagination, `POST /users/me/favorites` adds one (idempotent; only published properties can be added), and `DELETE /users/me/favorites/:propertyId` removes one. Requires `favorites.manage`.
+- **Saved searches:** `GET/POST /users/me/saved-searches`, `GET/PATCH/DELETE /users/me/saved-searches/:id` and `GET /users/me/saved-searches/:id/results`. Filters are validated strictly and stored as JSON. Results use the public property list (published only) with pagination. Each user can keep up to 50 saved searches. Requires `saved_searches.manage`. `alertEnabled` is stored for later notification work.
 - **Validation and relations:** Zod checks for every field, maximum list sizes, unique specification names, latitude/longitude pairs, active property types, and clear `400` errors for invalid property type, location, developer, amenity or agent ids. Amenities and specifications can be replaced on update.
-- **Tests:** 18 property HTTP tests with an in-memory repository, 22 repository-level tests for the Prisma property repository with a mocked Prisma client, and an optional live SQL integration test (`test:mysql`) that runs when `MYSQL_TEST_DATABASE_URL` is set. The default suite is 91 tests.
+- **Tests:** 18 property HTTP tests with an in-memory repository, 22 repository-level tests for the Prisma property repository with a mocked Prisma client, an optional live SQL integration test (`test:mysql`) that runs when `MYSQL_TEST_DATABASE_URL` is set, 16 HTTP/service tests for media, favorites and saved searches with a fake media storage, 9 repository tests for the new Prisma repositories with a mocked Prisma client, and 5 Cloudinary adapter tests with a mocked SDK. The default suite is 121 tests; the 2 live MySQL tests are skipped unless `MYSQL_TEST_DATABASE_URL` is set.
 
-Still to do in Sprint 3: Cloudinary image and document uploads, user favorites and saved searches, property view tracking, and enquiry/recently-viewed user endpoints.
+Not included in Sprint 3: property view tracking and the enquiry/recently-viewed user endpoints (later sprints), and database migration changes (the media, favorites and saved_searches tables were already in the initial migration).
 
 Not in Sprint 2: a real email or SMS provider (codes are logged in development and returned as `devCode` outside production), CSRF cookies for browser sessions, and admin user management screens.
 
@@ -53,7 +56,7 @@ Not in Sprint 2: a real email or SMS provider (codes are logged in development a
 - A finished public website. The homepage is a branded foundation page; property pages, blog, login and other public routes arrive in Sprint 6 and 7.
 - An SSR/prerendered site yet. The web app is a Vite SPA now. The SSR/prerendering layer for SEO-friendly public pages is planned for Sprint 6, before launch.
 - Authentication, property CRUD, search, enquiries, admin/agent dashboards or WordPress integration.
-- Connected to Cloudinary. Environment variable names are reserved in `.env.example`.
+- Connected to Cloudinary in Sprint 1 (Cloudinary media uploads are added in Sprint 3; see above).
 
 ### Rendering strategy for public pages (Sprint 6)
 
@@ -76,12 +79,14 @@ The product keeps React and React Router and adds a Vite SSR/prerender layer. Pu
 │   │   │   ├── config/          app-info.ts, env.ts, logger.ts
 │   │   │   ├── lib/             prisma.ts, redis.ts
 │   │   │   ├── middleware/      error-handler.ts, rate-limit.ts, request-context.ts
-│   │   │   ├── modules/health/  routes, controller, service, repository, types
+│   │   │   ├── modules/         health, auth, users, roles, properties,
+│   │   │   │                    media, favorites, saved-searches
 │   │   │   ├── types/           express.d.ts
 │   │   │   ├── utils/           api-response.ts, app-error.ts, async-handler.ts
 │   │   │   ├── app.ts
 │   │   │   └── server.ts
-│   │   ├── tests/health.test.ts
+│   │   ├── tests/               health, auth, otp, properties, media,
+│   │   │                        favorites, saved-searches and repository tests
 │   │   ├── Dockerfile
 │   │   ├── docker-entrypoint.sh
 │   │   └── package.json
@@ -299,11 +304,15 @@ All secrets live in the root `.env` (git-ignored). `.env.example` is the templat
 | `BCRYPT_ROUNDS` | `12` | API | bcrypt cost factor (4–15). Tests use 4 for speed. |
 | `OTP_TTL_SECONDS` | `600` | API | Lifetime of OTP and password-reset codes in seconds (60–3600). |
 | `OTP_MAX_ATTEMPTS` | `5` | API | Wrong-code attempts allowed before a code is locked (1–10). |
+| `CLOUDINARY_CLOUD_NAME` | empty | API | Cloudinary cloud name. Set with the API key and secret to enable media uploads. |
+| `CLOUDINARY_API_KEY` | empty | API | Cloudinary API key. |
+| `CLOUDINARY_API_SECRET` | empty | API | Cloudinary API secret. Never expose it to the browser. |
+| `CLOUDINARY_FOLDER` | `landsadda` | API | Root Cloudinary folder for property images and documents. |
 | `SEED_ADMIN_NAME` | `Landsadda Admin` | Seed | Display name for the development super admin. |
 | `SEED_ADMIN_EMAIL` | `admin@landsadda.local` | Seed | Login email for the development super admin. |
 | `SEED_ADMIN_PASSWORD` | change me | Seed | Minimum 12 characters. Never use this account or password in production. |
 
-Reserved for later sprints (commented out in `.env.example`): Cloudinary keys and `WORDPRESS_API_URL`.
+Media uploads are disabled when the three Cloudinary keys are empty; upload, delete and private-document download endpoints then return `503 MEDIA_NOT_CONFIGURED`. Set all three keys together. Reserved for later sprints: `WORDPRESS_API_URL`.
 
 > If your database password contains URL-reserved characters (`@`, `:`, `/`, `#`, `%`), percent-encode them in `DATABASE_URL`, or use a local password made of letters, numbers and safe symbols.
 
@@ -395,6 +404,21 @@ Summary of live endpoints:
 | `POST` | `/api/v1/properties/:id/publish` | Publish an approved property. Requires `properties.publish`. |
 | `POST` | `/api/v1/properties/:id/status` | Mark a property sold, rented or archived. Requires `properties.update`. |
 | `POST` | `/api/v1/properties/:id/assign` | Assign or unassign an agent. Requires `properties.update`. |
+| `POST` | `/api/v1/properties/:id/images` | Upload a property image to Cloudinary. Requires `properties.update` or assigned-agent edit rules. |
+| `DELETE` | `/api/v1/properties/:id/images/:imageId` | Delete a property image from Cloudinary and the database. |
+| `POST` | `/api/v1/properties/:id/documents` | Upload a property document to Cloudinary. Private unless `isPublic=true`. |
+| `GET` | `/api/v1/properties/:id/documents` | List property documents for management. |
+| `GET` | `/api/v1/properties/:id/documents/:documentId/download` | Get a 5-minute signed URL for a private document, or the direct URL for a public one. |
+| `DELETE` | `/api/v1/properties/:id/documents/:documentId` | Delete a property document from Cloudinary and the database. |
+| `GET` | `/api/v1/users/me/favorites` | List the caller's favorite published properties. Requires `favorites.manage`. |
+| `POST` | `/api/v1/users/me/favorites` | Add a published property to favorites. |
+| `DELETE` | `/api/v1/users/me/favorites/:propertyId` | Remove a favorite. Idempotent. |
+| `GET` | `/api/v1/users/me/saved-searches` | List the caller's saved searches. Requires `saved_searches.manage`. |
+| `POST` | `/api/v1/users/me/saved-searches` | Create a saved search with validated filters. |
+| `GET` | `/api/v1/users/me/saved-searches/:id` | Read one saved search. |
+| `PATCH` | `/api/v1/users/me/saved-searches/:id` | Update a saved search. |
+| `DELETE` | `/api/v1/users/me/saved-searches/:id` | Delete a saved search. |
+| `GET` | `/api/v1/users/me/saved-searches/:id/results` | Run a saved search against published properties. |
 
 Quick checks:
 
@@ -444,6 +468,12 @@ The repository suite (`apps/api/tests/properties.repository.test.ts`) calls the 
 
 The live SQL suite (`apps/api/tests/properties.repository.mysql.test.ts`) is skipped unless `MYSQL_TEST_DATABASE_URL` is set. It runs the same Prisma repository against a migrated database: create with real decimals and join rows, reads, role lookup, updates with category mirror and relation replacement, filtered and sorted lists with pagination, soft delete, audit insert and invalid relation errors. It was run on the build machine against MariaDB 11.4.4 (MySQL-compatible) on port 3307 with the committed migration. Run it against MySQL 8 in CI or locally with the command above.
 
+The media, favorites and saved search HTTP suites (`apps/api/tests/media.test.ts`, `apps/api/tests/favorites.test.ts`, `apps/api/tests/saved-searches.test.ts`) run the real services and routes with in-memory repositories and a fake media storage. They cover media permissions and assigned-agent status rules, primary image rules, deletion and promotion, signed private download URLs versus public document URLs, file signature, type and size checks, storage failure handling, unconfigured media `503`, favorite idempotency, pagination, isolation and status filters, saved search validation, ownership, pagination, the 50-search limit and running saved searches against published properties.
+
+The engagement repository suite (`apps/api/tests/engagement.repository.test.ts`) calls the real Prisma favorites, saved search and media repositories with a mocked Prisma client. The Cloudinary adapter suite (`apps/api/tests/cloudinary.storage.test.ts`) mocks the Cloudinary SDK and checks configuration, image upload options, private versus public document upload options, asset deletion options and signed download URL options.
+
+No live Cloudinary account was available in the build environment. Uploads, downloads and deletes were checked with the fake storage in HTTP tests and with the mocked SDK in the adapter tests. Add real Cloudinary keys to `.env` and run a manual upload check before release.
+
 The Sprint 2 OTP suite (`apps/api/tests/otp.test.ts`) covers: forgot-password for active, unknown and suspended accounts, hashed codes, `devCode` exposure and hiding, reset success with session revocation, old-password and new-password login, single-use codes, wrong-code counting and lockout, expired codes, invalidation of older codes on resend, email verification including activation of a `PENDING_VERIFICATION` account, phone verification, login by email or SMS OTP, unknown identifiers, validation errors, and reset attempts for unknown emails.
 
 ### Manual end-to-end check (needs MySQL and Redis)
@@ -482,7 +512,7 @@ Logs are structured JSON from Pino. Set `LOG_LEVEL=debug` for more detail and `L
 | --- | --- | --- |
 | **1 (done)** | Project foundation and configuration | Monorepo, React + Tailwind + Router + Query + Hook Form, Express + TypeScript, MySQL + Prisma schema and migration, Docker, health checks, tests, docs. |
 | **2 (done)** | Authentication and user management | Register, login, logout, refresh-token rotation, password hashing, OTP verification, forgot/reset password, roles and permissions, profile endpoints, audit logs. |
-| **3 (in progress)** | Property management backend | Done: property CRUD, validation, approval workflow, specifications, amenities, archive, publish, sold/rented, assignment, public property APIs and tests. Remaining: image/document upload via Cloudinary, user favorites and saved searches. |
+| **3 (done)** | Property management backend | Property CRUD, validation, approval workflow, specifications, amenities, archive, publish, sold/rented, assignment, public property APIs, Cloudinary image/document uploads, favorites, saved searches, tests and docs. Property view tracking and enquiry/recently-viewed endpoints move to Sprint 4–5. |
 | **4** | Locations, search and filters | Hierarchical location CRUD, unique SEO-friendly location pages, advanced property filters, sorting, pagination, autocomplete, shareable search URLs. |
 | **5** | Enquiries and lead management | Enquiry form API, spam protection, lead creation and assignment, agent follow-ups, status tracking, notifications, admin and agent APIs. |
 | **6** | Public React frontend | Full homepage, all property and location pages, developer pages, comparison, blog pages, auth pages, policies, SSR/prerendering, sitemap, robots, structured data. |
@@ -508,7 +538,11 @@ Logs are structured JSON from Pino. Set `LOG_LEVEL=debug` for more detail and `L
 - Logs redact authorization headers, cookies, passwords and tokens.
 - The seed script refuses to run in production and requires a 12+ character admin password.
 - OTP and password-reset codes are six digits, stored only as HMAC hashes, single use, time limited (`OTP_TTL_SECONDS`) and locked after `OTP_MAX_ATTEMPTS` wrong tries. Resends invalidate older codes. Forgot-password and OTP requests return the same body for known and unknown identifiers. Reset revokes all sessions.
-- Not yet implemented (later sprints): a real email or SMS delivery provider, CSRF protection for cookie-based sessions, secure upload validation, HTTPS termination, backup automation.
+- Media uploads check file size, declared MIME type and file signature (magic bytes). Images are limited to 5 MB and documents to 10 MB. Private documents are uploaded to Cloudinary as authenticated raw assets, never appear in public property responses, and downloads use 5-minute signed URLs. Deleting media removes the Cloudinary asset before the database row.
+- Cloudinary credentials stay in environment variables; the API secret is never returned or logged. When the keys are not set, media uploads and private downloads return `503 MEDIA_NOT_CONFIGURED`.
+- Favorites and saved searches are always scoped to the authenticated user; another user's saved search id returns `404`. Saved search filters reject unknown keys.
+- Audit logs record media, favorite and saved search events without file contents or secrets.
+- Not yet implemented (later sprints): a real email or SMS delivery provider, CSRF protection for cookie-based sessions, HTTPS termination, backup automation, and automated checks against live Cloudinary and MySQL 8 (the build environment used a mocked Cloudinary SDK and MariaDB 11.4).
 
 ---
 

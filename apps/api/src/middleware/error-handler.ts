@@ -82,6 +82,19 @@ export const errorHandler: ErrorRequestHandler = (error, req, res, next) => {
     return;
   }
 
+  // Multer errors are recognised by name so this handler does not depend on multer.
+  if (error instanceof Error && error.name === 'MulterError') {
+    const code = (error as { code?: string }).code;
+
+    if (code === 'LIMIT_FILE_SIZE') {
+      sendError(res, 413, 'FILE_TOO_LARGE', 'The file is larger than the allowed limit.');
+      return;
+    }
+
+    sendError(res, 400, 'INVALID_UPLOAD', 'Send one file in the "file" field.');
+    return;
+  }
+
   if (error instanceof Prisma.PrismaClientKnownRequestError) {
     if (error.code === 'P2002') {
       sendError(res, 409, 'DUPLICATE_RECORD', 'A record with these unique values already exists.');

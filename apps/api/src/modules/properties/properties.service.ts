@@ -57,7 +57,7 @@ function primaryImageOf(record: PropertyRecord): PropertyImageSummary | null {
   return primary ? toImageSummary(primary) : null;
 }
 
-function toSummary(record: PropertyRecord): PropertySummary {
+export function toPropertySummary(record: PropertyRecord): PropertySummary {
   return {
     id: record.id,
     title: record.title,
@@ -83,7 +83,7 @@ function toSummary(record: PropertyRecord): PropertySummary {
 
 function toDetail(record: PropertyRecord): PropertyDetail {
   return {
-    ...toSummary(record),
+    ...toPropertySummary(record),
     description: record.description,
     propertyTypeId: record.propertyTypeId,
     locationId: record.locationId,
@@ -223,7 +223,7 @@ export function createPropertyService(options: PropertyServiceOptions): Property
       });
 
       return {
-        items: result.items.map(toSummary),
+        items: result.items.map(toPropertySummary),
         total: result.total,
         page: result.page,
         limit: result.limit,
@@ -239,7 +239,7 @@ export function createPropertyService(options: PropertyServiceOptions): Property
         limit,
       });
 
-      return result.items.map(toSummary);
+      return result.items.map(toPropertySummary);
     },
 
     async listLatest(limit: number) {
@@ -250,7 +250,7 @@ export function createPropertyService(options: PropertyServiceOptions): Property
         limit,
       });
 
-      return result.items.map(toSummary);
+      return result.items.map(toPropertySummary);
     },
 
     async getPublicBySlug(slug: string) {

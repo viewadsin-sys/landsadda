@@ -473,3 +473,157 @@ export const assignPropertySchema = z.object({
 });
 
 export type AssignPropertyInput = z.infer<typeof assignPropertySchema>;
+
+/* -------------------------------------------------------------------------- */
+/*                         Property media uploads                              */
+/* -------------------------------------------------------------------------- */
+
+/** Multipart form fields arrive as strings. */
+const multipartBoolean = z.preprocess((value) => {
+  if (typeof value === 'boolean') return value;
+  if (typeof value === 'string') {
+    const normalized = value.trim().toLowerCase();
+    if (['true', '1', 'yes'].includes(normalized)) return true;
+    if (['false', '0', 'no', ''].includes(normalized)) return false;
+  }
+  return value;
+}, z.boolean());
+
+const optionalMultipartText = (max: number, message: string) =>
+  z.preprocess(
+    (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+    z.string().trim().max(max, message).optional(),
+  );
+
+const optionalMultipartSortOrder = z.preprocess(
+  (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+  z.coerce.number().int().min(0).max(9999).optional(),
+);
+
+export const documentTypeSchema = z.enum([
+  'BROCHURE',
+  'APPROVAL_CERTIFICATE',
+  'LAYOUT_PLAN',
+  'FLOOR_PLAN',
+  'LEGAL_DOCUMENT',
+  'OTHER',
+]);
+
+export const uploadImageFieldsSchema = z.object({
+  altText: optionalMultipartText(255, 'Alt text is too long'),
+  caption: optionalMultipartText(255, 'Caption is too long'),
+  isPrimary: multipartBoolean.optional(),
+  sortOrder: optionalMultipartSortOrder,
+});
+
+export type UploadImageFieldsInput = z.infer<typeof uploadImageFieldsSchema>;
+
+export const uploadDocumentFieldsSchema = z.object({
+  title: z
+    .string({ required_error: 'Enter a document title' })
+    .trim()
+    .min(2, 'Title must contain at least 2 characters')
+    .max(200, 'Title is too long'),
+  type: documentTypeSchema.default('OTHER'),
+  isPublic: multipartBoolean.default(false),
+  sortOrder: optionalMultipartSortOrder,
+});
+
+export type UploadDocumentFieldsInput = z.infer<typeof uploadDocumentFieldsSchema>;
+
+/* -------------------------------------------------------------------------- */
+/*                       Favorites and saved searches                         */
+/* -------------------------------------------------------------------------- */
+
+export const addFavoriteSchema = z.object({
+  propertyId: uuidSchema,
+});
+
+export type AddFavoriteInput = z.infer<typeof addFavoriteSchema>;
+
+export const favoriteListQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(48).default(12),
+});
+
+export type FavoriteListQuery = z.infer<typeof favoriteListQuerySchema>;
+
+/** Validated filter set stored with a saved search and reused to run it. */
+export const savedSearchFiltersSchema = z
+  .object({
+    q: z.string().trim().min(1, 'Search text cannot be empty').max(120, 'Search text is too long').optional(),
+    category: propertyCategorySchema.optional(),
+    listingType: listingTypeSchema.optional(),
+    propertyTypeId: uuidSchema.optional(),
+    locationId: uuidSchema.optional(),
+    minPrice: z.number().min(0, 'Minimum price cannot be negative').optional(),
+    maxPrice: z.number().min(0, 'Maximum price cannot be negative').optional(),
+    minArea: z.number().min(0, 'Minimum area cannot be negative').optional(),
+    maxArea: z.number().min(0, 'Maximum area cannot be negative').optional(),
+    facing: facingSchema.optional(),
+    approvalType: approvalTypeSchema.optional(),
+    featured: z.boolean().optional(),
+    sort: propertySortSchema.optional(),
+  })
+  .strict()
+  .superRefine((value, ctx) => {
+    if (value.minPrice !== undefined && value.maxPrice !== undefined && value.minPrice > value.maxPrice) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['maxPrice'],
+        message: 'maxPrice must be greater than or equal to minPrice',
+      });
+    }
+    if (value.minArea !== undefined && value.maxArea !== undefined && value.minArea > value.maxArea) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['maxArea'],
+        message: 'maxArea must be greater than or equal to minArea',
+      });
+    }
+  });
+
+export type SavedSearchFiltersInput = z.infer<typeof savedSearchFiltersSchema>;
+
+export const createSavedSearchSchema = z.object({
+  name: z
+    .string()
+    .trim()
+    .min(2, 'Name must contain at least 2 characters')
+    .max(160, 'Name is too long'),
+  filters: savedSearchFiltersSchema,
+  alertEnabled: z.boolean().optional().default(false),
+});
+
+export type CreateSavedSearchInput = z.infer<typeof createSavedSearchSchema>;
+
+export const updateSavedSearchSchema = z
+  .object({
+    name: z
+      .string()
+      .trim()
+      .min(2, 'Name must contain at least 2 characters')
+      .max(160, 'Name is too long')
+      .optional(),
+    filters: savedSearchFiltersSchema.optional(),
+    alertEnabled: z.boolean().optional(),
+  })
+  .refine((value) => Object.keys(value).length > 0, {
+    message: 'Provide at least one saved search field to update',
+  });
+
+export type UpdateSavedSearchInput = z.infer<typeof updateSavedSearchSchema>;
+
+export const savedSearchListQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(50).default(20),
+});
+
+export type SavedSearchListQuery = z.infer<typeof savedSearchListQuerySchema>;
+
+export const savedSearchResultsQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(48).default(12),
+});
+
+export type SavedSearchResultsQuery = z.infer<typeof savedSearchResultsQuerySchema>;

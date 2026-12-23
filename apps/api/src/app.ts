@@ -12,14 +12,27 @@ import { createPrismaAuthRepository } from './modules/auth/auth.repository';
 import { createAuthRouter } from './modules/auth/auth.routes';
 import { createAuthService } from './modules/auth/auth.service';
 import type { AuthService } from './modules/auth/auth.types';
+import { createPrismaFavoriteRepository } from './modules/favorites/favorites.repository';
+import { createFavoritesRouter } from './modules/favorites/favorites.routes';
+import { createFavoriteService } from './modules/favorites/favorites.service';
+import type { FavoriteService } from './modules/favorites/favorites.types';
 import { createHealthRouter } from './modules/health/health.routes';
 import { healthService } from './modules/health/health.service';
 import type { HealthService } from './modules/health/health.types';
+import { createCloudinaryStorage } from './modules/media/cloudinary.storage';
+import { createPrismaMediaRepository } from './modules/media/media.repository';
+import { createMediaRouter } from './modules/media/media.routes';
+import { createMediaService } from './modules/media/media.service';
+import type { MediaService } from './modules/media/media.types';
 import { createPrismaPropertyRepository } from './modules/properties/properties.repository';
 import { createPropertiesRouter } from './modules/properties/properties.routes';
 import { createPropertyService } from './modules/properties/properties.service';
 import type { PropertyService } from './modules/properties/properties.types';
 import { createRolesRouter } from './modules/roles/roles.routes';
+import { createPrismaSavedSearchRepository } from './modules/saved-searches/saved-searches.repository';
+import { createSavedSearchesRouter } from './modules/saved-searches/saved-searches.routes';
+import { createSavedSearchService } from './modules/saved-searches/saved-searches.service';
+import type { SavedSearchService } from './modules/saved-searches/saved-searches.types';
 import { createUsersRouter } from './modules/users/users.routes';
 import { AppError } from './utils/app-error';
 import { sendSuccess } from './utils/api-response';
@@ -31,6 +44,12 @@ export interface CreateAppOptions {
   authService?: AuthService;
   /** Override the property service in tests. */
   propertyService?: PropertyService;
+  /** Override the media service in tests. */
+  mediaService?: MediaService;
+  /** Override the favorites service in tests. */
+  favoriteService?: FavoriteService;
+  /** Override the saved searches service in tests. */
+  savedSearchService?: SavedSearchService;
 }
 
 /** Builds the default identity service wired to MySQL through Prisma. */
@@ -47,13 +66,6 @@ function buildDefaultAuthService(): AuthService {
     // No email or SMS provider is connected yet. Development returns the
     // generated code as devCode so local testing works end to end.
     exposeDevCodes: !env.isProduction,
-  });
-}
-
-/** Builds the default property service wired to MySQL through Prisma. */
-function buildDefaultPropertyService(): PropertyService {
-  return createPropertyService({
-    repository: createPrismaPropertyRepository(prisma),
   });
 }
 
@@ -102,7 +114,28 @@ export function createApp(options: CreateAppOptions = {}): Express {
 
   const healthRouter = createHealthRouter(options.healthService ?? healthService);
   const authService = options.authService ?? buildDefaultAuthService();
-  const propertyService = options.propertyService ?? buildDefaultPropertyService();
+  const propertyRepository = createPrismaPropertyRepository(prisma);
+  const propertyService =
+    options.propertyService ?? createPropertyService({ repository: propertyRepository });
+  const mediaService =
+    options.mediaService ??
+    createMediaService({
+      propertyRepository,
+      repository: createPrismaMediaRepository(prisma),
+      storage: env.cloudinary ? createCloudinaryStorage(env.cloudinary) : null,
+    });
+  const favoriteService =
+    options.favoriteService ??
+    createFavoriteService({
+      repository: createPrismaFavoriteRepository(prisma),
+      propertyRepository,
+    });
+  const savedSearchService =
+    options.savedSearchService ??
+    createSavedSearchService({
+      repository: createPrismaSavedSearchRepository(prisma),
+      propertyService,
+    });
   const authenticate = createAuthenticate(authService);
 
   // Versioned public health endpoints.
@@ -115,7 +148,18 @@ export function createApp(options: CreateAppOptions = {}): Express {
     createAuthRouter(authService, { authenticate, rateLimiter: createAuthRateLimiter() }),
   );
   app.use(`${env.API_PREFIX}/users`, createUsersRouter(authService, { authenticate }));
+  app.use(
+    `${env.API_PREFIX}/users/me/favorites`,
+    createFavoritesRouter(favoriteService, { authenticate }),
+  );
+  app.use(
+    `${env.API_PREFIX}/users/me/saved-searches`,
+    createSavedSearchesRouter(savedSearchService, { authenticate }),
+  );
   app.use(`${env.API_PREFIX}/roles`, createRolesRouter(authService, { authenticate }));
+  // Media routes share the /properties prefix and must be mounted before the
+  // property router so /properties/:id/documents is not read as a slug.
+  app.use(`${env.API_PREFIX}/properties`, createMediaRouter(mediaService, { authenticate }));
   app.use(
     `${env.API_PREFIX}/properties`,
     createPropertiesRouter(propertyService, { authenticate }),
