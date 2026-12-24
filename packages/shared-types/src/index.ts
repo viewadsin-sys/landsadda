@@ -231,7 +231,15 @@ export type FacingValue =
 
 export type ApprovalTypeValue = 'HMDA' | 'DTCP' | 'RERA' | 'OTHER' | 'NOT_SPECIFIED';
 
-export type PropertySortValue = 'newest' | 'price_asc' | 'price_desc' | 'area_asc' | 'area_desc';
+export type PropertySortValue =
+  | 'newest'
+  | 'oldest'
+  | 'price_asc'
+  | 'price_desc'
+  | 'area_asc'
+  | 'area_desc'
+  | 'price_per_sq_yard_asc'
+  | 'price_per_sq_yard_desc';
 
 export interface PropertyTypeRef {
   id: string;
@@ -387,7 +395,15 @@ export interface SavedSearchFilters {
   category?: PropertyCategoryValue;
   listingType?: ListingTypeValue;
   propertyTypeId?: string;
+  /** Property type slug, for example "open-plots". */
+  type?: string;
   locationId?: string;
+  /** Location slug. Also matches child locations. */
+  location?: string;
+  /** Developer slug. */
+  developer?: string;
+  /** Amenity slugs. A property must have all of them. */
+  amenities?: string[];
   minPrice?: number;
   maxPrice?: number;
   minArea?: number;
@@ -406,4 +422,173 @@ export interface SavedSearchSummary {
   lastNotifiedAt: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+/* -------------------------------------------------------------------------- */
+/*                                 Locations                                  */
+/* -------------------------------------------------------------------------- */
+
+export type LocationTypeValue =
+  | 'COUNTRY'
+  | 'STATE'
+  | 'DISTRICT'
+  | 'CITY'
+  | 'MANDAL'
+  | 'LOCALITY'
+  | 'VILLAGE'
+  | 'NEIGHBORHOOD';
+
+export interface LocationBreadcrumb {
+  id: string;
+  name: string;
+  slug: string;
+  type: LocationTypeValue;
+}
+
+export interface LocationSummary {
+  id: string;
+  parentId: string | null;
+  name: string;
+  slug: string;
+  type: LocationTypeValue;
+  description: string | null;
+  featuredImageUrl: string | null;
+  latitude: number | null;
+  longitude: number | null;
+  isFeatured: boolean;
+  isActive: boolean;
+  seoTitle: string | null;
+  seoDescription: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface LocationChildSummary {
+  id: string;
+  name: string;
+  slug: string;
+  type: LocationTypeValue;
+  isFeatured: boolean;
+  isActive: boolean;
+}
+
+export interface LocationDetail extends LocationSummary {
+  /** Root to current location. */
+  breadcrumbs: LocationBreadcrumb[];
+  children: LocationChildSummary[];
+  /** Published properties in this location and its active child locations. */
+  publishedPropertyCount: number;
+}
+
+export interface LocationTreeNode {
+  id: string;
+  name: string;
+  slug: string;
+  type: LocationTypeValue;
+  isFeatured: boolean;
+  children: LocationTreeNode[];
+}
+
+export interface LocationDeleteResult {
+  deleted: boolean;
+}
+
+/* -------------------------------------------------------------------------- */
+/*                                Developers                                  */
+/* -------------------------------------------------------------------------- */
+
+export interface DeveloperSummary {
+  id: string;
+  name: string;
+  slug: string;
+  description: string | null;
+  logoUrl: string | null;
+  coverImageUrl: string | null;
+  websiteUrl: string | null;
+  email: string | null;
+  phone: string | null;
+  foundedYear: number | null;
+  headquarters: string | null;
+  isFeatured: boolean;
+  isActive: boolean;
+  seoTitle: string | null;
+  seoDescription: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DeveloperDetail extends DeveloperSummary {
+  /** Published properties with this developer. */
+  publishedPropertyCount: number;
+}
+
+export interface DeveloperDeleteResult {
+  deleted: boolean;
+}
+
+/* -------------------------------------------------------------------------- */
+/*                          Search and autocomplete                           */
+/* -------------------------------------------------------------------------- */
+
+export interface LocationSuggestion {
+  id: string;
+  name: string;
+  slug: string;
+  type: LocationTypeValue;
+  /** Root to the location, separated by " > ". */
+  path: string;
+}
+
+export interface PropertySuggestion {
+  id: string;
+  title: string;
+  slug: string;
+  price: number;
+  listingType: ListingTypeValue;
+  category: PropertyCategoryValue;
+  location: LocationRef;
+  primaryImageUrl: string | null;
+}
+
+export interface SearchAutocompleteResult {
+  query: string;
+  locations: LocationSuggestion[];
+  properties: PropertySuggestion[];
+}
+
+export interface FilterOption<T extends string = string> {
+  value: T;
+  label: string;
+}
+
+export interface SearchFilterOptions {
+  categories: FilterOption<PropertyCategoryValue>[];
+  listingTypes: FilterOption<ListingTypeValue>[];
+  facings: FilterOption<FacingValue>[];
+  approvalTypes: FilterOption<ApprovalTypeValue>[];
+  sortOptions: FilterOption<PropertySortValue>[];
+  propertyTypes: Array<{
+    id: string;
+    name: string;
+    slug: string;
+    category: PropertyCategoryValue;
+  }>;
+  locations: Array<{
+    id: string;
+    name: string;
+    slug: string;
+    type: LocationTypeValue;
+    parentId: string | null;
+  }>;
+  amenities: Array<{
+    id: string;
+    name: string;
+    slug: string;
+    icon: string | null;
+    category: string | null;
+  }>;
+  /** Minimum and maximum price of published properties. Null when none exist. */
+  priceRange: { min: number; max: number } | null;
+  /** Minimum and maximum area of published properties. Null when none exist. */
+  areaRange: { min: number; max: number } | null;
 }

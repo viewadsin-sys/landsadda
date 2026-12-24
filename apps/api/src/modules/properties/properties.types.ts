@@ -6,6 +6,7 @@ import type {
   PropertyCategoryValue,
   PropertyDeleteResult,
   PropertyDetail,
+  PropertySortValue,
   PropertyStatusValue,
   PropertySummary,
 } from '@landsadda/shared-types';
@@ -26,6 +27,7 @@ export interface PropertyTypeLookup {
 
 export interface LocationLookup {
   id: string;
+  parentId: string | null;
   name: string;
   slug: string;
   isActive: boolean;
@@ -36,6 +38,7 @@ export interface DeveloperLookup {
   id: string;
   name: string;
   slug: string;
+  isActive: boolean;
   deletedAt: Date | null;
 }
 
@@ -44,6 +47,7 @@ export interface AmenityLookup {
   name: string;
   slug: string;
   icon: string | null;
+  category: string | null;
   isActive: boolean;
 }
 
@@ -215,6 +219,11 @@ export interface PropertyListFilters {
   listingType?: ListingTypeValue;
   propertyTypeId?: string;
   locationId?: string;
+  /** Matches any of these locations. Used for a location and its active children. */
+  locationIds?: string[];
+  developerId?: string;
+  /** A property must have all of these amenity ids. */
+  amenityIds?: string[];
   minPrice?: number;
   maxPrice?: number;
   minArea?: number;
@@ -223,7 +232,7 @@ export interface PropertyListFilters {
   approvalType?: ApprovalTypeValue;
   status?: PropertyStatusValue;
   featured?: boolean;
-  sort: 'newest' | 'price_asc' | 'price_desc' | 'area_asc' | 'area_desc';
+  sort: PropertySortValue;
   page: number;
   limit: number;
 }
@@ -244,6 +253,39 @@ export interface AssignableUser {
   roles: string[];
 }
 
+export interface PublishedRanges {
+  minPrice: number;
+  maxPrice: number;
+  minArea: number;
+  maxArea: number;
+}
+
+export interface PublicPropertyListQuery {
+  page: number;
+  limit: number;
+  sort: PropertySortValue;
+  q?: string;
+  category?: PropertyCategoryValue;
+  listingType?: ListingTypeValue;
+  propertyTypeId?: string;
+  /** Property type slug. */
+  type?: string;
+  locationId?: string;
+  /** Location slug. Also matches child locations. */
+  location?: string;
+  /** Developer slug. */
+  developer?: string;
+  /** Amenity slugs. A property must have all of them. */
+  amenities?: string[];
+  minPrice?: number;
+  maxPrice?: number;
+  minArea?: number;
+  maxArea?: number;
+  facing?: FacingValue;
+  approvalType?: ApprovalTypeValue;
+  featured?: boolean;
+}
+
 export interface PropertyRepository {
   createProperty(data: CreatePropertyData): Promise<PropertyRecord>;
   findPropertyById(id: string): Promise<PropertyRecord | null>;
@@ -254,6 +296,18 @@ export interface PropertyRepository {
   softDeleteProperty(id: string, deletedAt: Date): Promise<void>;
   findUserForAssignment(userId: string): Promise<AssignableUser | null>;
   recordAuditLog(entry: AuditLogEntry): Promise<void>;
+  /** Active property type by slug. */
+  findPropertyTypeBySlug(slug: string): Promise<PropertyTypeLookup | null>;
+  /** Ids of an active location and its active children, or null when the slug is unknown. */
+  findLocationIdsBySlug(slug: string): Promise<string[] | null>;
+  /** Active, non-deleted developer id by slug. */
+  findDeveloperIdBySlug(slug: string): Promise<string | null>;
+  /** Ids for all slugs, or null when any slug is unknown or inactive. */
+  findAmenityIdsBySlugs(slugs: string[]): Promise<string[] | null>;
+  listPropertyTypes(): Promise<PropertyTypeLookup[]>;
+  listAmenities(): Promise<AmenityLookup[]>;
+  /** Price and area range of published properties. Null when no published property exists. */
+  getPublishedRanges(): Promise<PublishedRanges | null>;
 }
 
 export interface PropertyServiceOptions {
@@ -269,23 +323,7 @@ export interface PropertyListPage {
 }
 
 export interface PropertyService {
-  listPublic(query: {
-    page: number;
-    limit: number;
-    sort: PropertyListFilters['sort'];
-    q?: string;
-    category?: PropertyCategoryValue;
-    listingType?: ListingTypeValue;
-    propertyTypeId?: string;
-    locationId?: string;
-    minPrice?: number;
-    maxPrice?: number;
-    minArea?: number;
-    maxArea?: number;
-    facing?: FacingValue;
-    approvalType?: ApprovalTypeValue;
-    featured?: boolean;
-  }): Promise<PropertyListPage>;
+  listPublic(query: PublicPropertyListQuery): Promise<PropertyListPage>;
   listFeatured(limit: number): Promise<PropertySummary[]>;
   listLatest(limit: number): Promise<PropertySummary[]>;
   getPublicBySlug(slug: string): Promise<PropertyDetail>;

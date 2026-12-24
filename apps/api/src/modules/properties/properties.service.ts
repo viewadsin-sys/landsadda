@@ -6,7 +6,6 @@ import type {
 } from '@landsadda/shared-types';
 import type {
   CreatePropertyInput,
-  PropertyListQuery,
   PropertySpecificationInput,
   UpdatePropertyInput,
 } from '@landsadda/validation';
@@ -20,6 +19,7 @@ import type {
   PropertyService,
   PropertyServiceOptions,
   PropertySpecificationWrite,
+  PublicPropertyListQuery,
 } from './properties.types';
 
 const SLUG_MAX_LENGTH = 180;
@@ -202,13 +202,46 @@ export function createPropertyService(options: PropertyServiceOptions): Property
     });
 
   return {
-    async listPublic(query: PropertyListQuery) {
+    async listPublic(query: PublicPropertyListQuery) {
+      const empty = { items: [], total: 0, page: query.page, limit: query.limit };
+      let propertyTypeId = query.propertyTypeId;
+      let developerId: string | undefined;
+      let locationIds: string[] | undefined;
+      let amenityIds: string[] | undefined;
+
+      if (query.type) {
+        const type = await repository.findPropertyTypeBySlug(query.type);
+        if (!type) return empty;
+        propertyTypeId = type.id;
+      }
+
+      if (query.location) {
+        const ids = await repository.findLocationIdsBySlug(query.location);
+        if (!ids) return empty;
+        locationIds = ids;
+      }
+
+      if (query.developer) {
+        const id = await repository.findDeveloperIdBySlug(query.developer);
+        if (!id) return empty;
+        developerId = id;
+      }
+
+      if (query.amenities && query.amenities.length > 0) {
+        const ids = await repository.findAmenityIdsBySlugs(query.amenities);
+        if (!ids) return empty;
+        amenityIds = ids;
+      }
+
       const result = await repository.listProperties({
         q: query.q,
         category: query.category,
         listingType: query.listingType,
-        propertyTypeId: query.propertyTypeId,
+        propertyTypeId,
         locationId: query.locationId,
+        locationIds,
+        developerId,
+        amenityIds,
         minPrice: query.minPrice,
         maxPrice: query.maxPrice,
         minArea: query.minArea,

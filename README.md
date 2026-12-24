@@ -2,9 +2,9 @@
 
 **Find. Compare. Invest.**
 
-LANDSADDA is a premium real estate discovery platform for Hyderabad and Telangana. This repository is a pnpm monorepo and currently contains **Sprint 1: Project Foundation and Configuration**, **Sprint 2: Authentication and User Management** and **Sprint 3: Property Management** (CRUD, approval workflow, public read API, Cloudinary media uploads, favorites and saved searches).
+LANDSADDA is a premium real estate discovery platform for Hyderabad and Telangana. This repository is a pnpm monorepo and currently contains **Sprint 1: Project Foundation and Configuration**, **Sprint 2: Authentication and User Management**, **Sprint 3: Property Management** (CRUD, approval workflow, public read API, Cloudinary media uploads, favorites and saved searches) and **Sprint 4: Locations, Search and Filters** (hierarchical location CRUD and SEO pages, developer endpoints, advanced property search, autocomplete and shareable search URLs).
 
-> Sprints 1–3 deliver a working base, secure identity and property management API, not the full product. Search expansion, enquiries, dashboards, the full public website and WordPress integration are built in later sprints. See [Roadmap](#roadmap).
+> Sprints 1–4 deliver a working base, secure identity, property management, locations and search APIs, not the full product. Enquiries, dashboards, the full public website and WordPress integration are built in later sprints. See [Roadmap](#roadmap).
 
 ---
 
@@ -45,9 +45,19 @@ Not in Sprint 2: a real email or SMS provider (codes are logged in development a
 - **Favorites:** `GET /users/me/favorites` lists the caller's favorited published properties with pagination, `POST /users/me/favorites` adds one (idempotent; only published properties can be added), and `DELETE /users/me/favorites/:propertyId` removes one. Requires `favorites.manage`.
 - **Saved searches:** `GET/POST /users/me/saved-searches`, `GET/PATCH/DELETE /users/me/saved-searches/:id` and `GET /users/me/saved-searches/:id/results`. Filters are validated strictly and stored as JSON. Results use the public property list (published only) with pagination. Each user can keep up to 50 saved searches. Requires `saved_searches.manage`. `alertEnabled` is stored for later notification work.
 - **Validation and relations:** Zod checks for every field, maximum list sizes, unique specification names, latitude/longitude pairs, active property types, and clear `400` errors for invalid property type, location, developer, amenity or agent ids. Amenities and specifications can be replaced on update.
-- **Tests:** 18 property HTTP tests with an in-memory repository, 22 repository-level tests for the Prisma property repository with a mocked Prisma client, an optional live SQL integration test (`test:mysql`) that runs when `MYSQL_TEST_DATABASE_URL` is set, 16 HTTP/service tests for media, favorites and saved searches with a fake media storage, 9 repository tests for the new Prisma repositories with a mocked Prisma client, and 5 Cloudinary adapter tests with a mocked SDK. The default suite is 121 tests; the 2 live MySQL tests are skipped unless `MYSQL_TEST_DATABASE_URL` is set.
+- **Tests:** 18 property HTTP tests with an in-memory repository, 22 repository-level tests for the Prisma property repository with a mocked Prisma client, an optional live SQL integration test (`test:mysql`) that runs when `MYSQL_TEST_DATABASE_URL` is set, 16 HTTP/service tests for media, favorites and saved searches with a fake media storage, 9 repository tests for the new Prisma repositories with a mocked Prisma client, and 5 Cloudinary adapter tests with a mocked SDK. At the end of Sprint 3 the default suite had 121 tests; Sprint 4 adds 37 more (see below). The 2 live MySQL tests are skipped unless `MYSQL_TEST_DATABASE_URL` is set.
 
 Not included in Sprint 3: property view tracking and the enquiry/recently-viewed user endpoints (later sprints), and database migration changes (the media, favorites and saved_searches tables were already in the initial migration).
+
+### Sprint 4 adds
+
+- **Locations:** public `GET /locations` (type, parent, parentId, featured, q, pagination), `GET /locations/featured`, `GET /locations/tree` and `GET /locations/:slug`. A location page returns SEO title and description, root-to-location breadcrumbs, active children and the published property count for the location and its child locations. Management endpoints (`POST`, `PATCH`, `DELETE /locations` and `GET /locations/id/:id`) require `taxonomies.manage`. Hierarchy rules: a `COUNTRY` is a root, every other type needs a parent of a higher level, levels may be skipped, and moves cannot create cycles. Slugs come from the name (unique, with `-2`, `-3` suffixes) or an explicit unique slug. A location cannot be deleted while it has children or non-deleted properties. Soft-deleted and inactive locations are hidden from public endpoints.
+- **Developers:** public `GET /developers` and `GET /developers/:slug` (active developers, published property count); management `GET /developers/id/:id`, `POST`, `PATCH` and soft `DELETE /developers/:id` with `taxonomies.manage`. A developer with non-deleted properties cannot be deleted.
+- **Advanced property search:** `GET /properties` accepts slug filters: `location` (includes active child locations, so `location=hyderabad` includes Shadnagar and Kadthal), `type`, `developer` and `amenities` (comma-separated, a property must have all). `q` now matches every word across title, address, description, location name, developer name and property type name. New sorts: `oldest`, `price_per_sq_yard_asc`, `price_per_sq_yard_desc`. Conflicting pairs (`locationId` + `location`, `propertyTypeId` + `type`) return `422`. An unknown but well-formed slug returns an empty `200` list. Saved searches accept and run the new filters.
+- **Search helpers:** `GET /search/autocomplete?q=&limit=` returns active location suggestions with a hierarchy path and published property suggestions. `GET /search/filters` returns option lists with labels, active property types, active locations, amenities and the published price and area ranges.
+- **Shareable search URLs:** the validation package exports `serializePropertySearchQuery`, which builds a stable query string from readable search filters, joins amenity slugs with commas, encodes values and drops defaults. Equal searches get the same URL.
+- **Tests and docs:** 7 location HTTP tests, 5 developer HTTP tests, 11 search/filter/URL tests, 7 location and developer repository tests with a mocked Prisma client, 6 more property repository tests and 1 more saved search test. The default suite is now 158 tests; the 2 live MySQL tests are skipped unless `MYSQL_TEST_DATABASE_URL` is set.
+- **No database changes:** the `locations` and `developers` tables were already in the initial migration, so no new migration or seed change was needed.
 
 Not in Sprint 2: a real email or SMS provider (codes are logged in development and returned as `devCode` outside production), CSRF cookies for browser sessions, and admin user management screens.
 
@@ -80,13 +90,15 @@ The product keeps React and React Router and adds a Vite SSR/prerender layer. Pu
 │   │   │   ├── lib/             prisma.ts, redis.ts
 │   │   │   ├── middleware/      error-handler.ts, rate-limit.ts, request-context.ts
 │   │   │   ├── modules/         health, auth, users, roles, properties,
-│   │   │   │                    media, favorites, saved-searches
+│   │   │   │                    media, favorites, saved-searches,
+│   │   │   │                    locations, developers, search
 │   │   │   ├── types/           express.d.ts
 │   │   │   ├── utils/           api-response.ts, app-error.ts, async-handler.ts
 │   │   │   ├── app.ts
 │   │   │   └── server.ts
 │   │   ├── tests/               health, auth, otp, properties, media,
-│   │   │                        favorites, saved-searches and repository tests
+│   │   │                        favorites, saved-searches, locations,
+│   │   │                        developers, search and repository tests
 │   │   ├── Dockerfile
 │   │   ├── docker-entrypoint.sh
 │   │   └── package.json
@@ -419,6 +431,22 @@ Summary of live endpoints:
 | `PATCH` | `/api/v1/users/me/saved-searches/:id` | Update a saved search. |
 | `DELETE` | `/api/v1/users/me/saved-searches/:id` | Delete a saved search. |
 | `GET` | `/api/v1/users/me/saved-searches/:id/results` | Run a saved search against published properties. |
+| `GET` | `/api/v1/locations` | Public active locations with type, parent, featured, search and pagination. |
+| `GET` | `/api/v1/locations/featured` | Public featured active locations. |
+| `GET` | `/api/v1/locations/tree` | Public active location hierarchy tree. |
+| `GET` | `/api/v1/locations/:slug` | Public SEO location page with breadcrumbs, children and published property count. |
+| `GET` | `/api/v1/locations/id/:id` | Management location detail, including inactive locations. Requires `taxonomies.manage`. |
+| `POST` | `/api/v1/locations` | Create a location. Requires `taxonomies.manage`. |
+| `PATCH` | `/api/v1/locations/:id` | Update a location. Requires `taxonomies.manage`. |
+| `DELETE` | `/api/v1/locations/:id` | Soft delete a location. Requires `taxonomies.manage`. |
+| `GET` | `/api/v1/developers` | Public active developers with search, featured filter and pagination. |
+| `GET` | `/api/v1/developers/:slug` | Public developer page with published property count. |
+| `GET` | `/api/v1/developers/id/:id` | Management developer detail. Requires `taxonomies.manage`. |
+| `POST` | `/api/v1/developers` | Create a developer. Requires `taxonomies.manage`. |
+| `PATCH` | `/api/v1/developers/:id` | Update a developer. Requires `taxonomies.manage`. |
+| `DELETE` | `/api/v1/developers/:id` | Soft delete a developer. Requires `taxonomies.manage`. |
+| `GET` | `/api/v1/search/autocomplete` | Public location and published property suggestions for a search box. |
+| `GET` | `/api/v1/search/filters` | Public filter options, active taxonomies and published price/area ranges. |
 
 Quick checks:
 
@@ -474,6 +502,14 @@ The engagement repository suite (`apps/api/tests/engagement.repository.test.ts`)
 
 No live Cloudinary account was available in the build environment. Uploads, downloads and deletes were checked with the fake storage in HTTP tests and with the mocked SDK in the adapter tests. Add real Cloudinary keys to `.env` and run a manual upload check before release.
 
+The Sprint 4 location and developer suites (`apps/api/tests/locations.test.ts`, `apps/api/tests/developers.test.ts`) run the real services and routes against in-memory repositories. They cover public lists, filters, search, pagination, the hierarchy tree, SEO location pages with breadcrumbs and published property counts, management permissions, create/update/move/deactivate/delete rules, hierarchy rank and cycle checks, slug conflicts, soft-delete guards, developer validation and audit logs.
+
+The search suite (`apps/api/tests/search.test.ts`) covers location-subtree matching, property type, developer and amenity slug filters, multi-word search, new sorts, conflicting filter pairs, unknown slugs, autocomplete ranking and validation, filter metadata and published ranges, and the canonical shareable search URL helper.
+
+The taxonomy repository suite (`apps/api/tests/taxonomy.repository.test.ts`) calls the real Prisma location and developer repositories with a mocked Prisma client. It checks list filters, soft-delete guards, ordering, pagination, Decimal mapping, create and update input, soft deletion, property counts, lookup helpers and audit writes. The property repository suite also checks the new slug lookups, location-subtree, developer and amenity filters, all sort mappings and the published range aggregate. The saved search suite checks the new slug-based filters.
+
+No live MySQL 8 server or Docker daemon was available in the build environment for this sprint. The new Prisma repositories were checked with a mocked Prisma client only. Run the optional live MySQL suite and a manual location/developer check against a real database before release.
+
 The Sprint 2 OTP suite (`apps/api/tests/otp.test.ts`) covers: forgot-password for active, unknown and suspended accounts, hashed codes, `devCode` exposure and hiding, reset success with session revocation, old-password and new-password login, single-use codes, wrong-code counting and lockout, expired codes, invalidation of older codes on resend, email verification including activation of a `PENDING_VERIFICATION` account, phone verification, login by email or SMS OTP, unknown identifiers, validation errors, and reset attempts for unknown emails.
 
 ### Manual end-to-end check (needs MySQL and Redis)
@@ -513,7 +549,7 @@ Logs are structured JSON from Pino. Set `LOG_LEVEL=debug` for more detail and `L
 | **1 (done)** | Project foundation and configuration | Monorepo, React + Tailwind + Router + Query + Hook Form, Express + TypeScript, MySQL + Prisma schema and migration, Docker, health checks, tests, docs. |
 | **2 (done)** | Authentication and user management | Register, login, logout, refresh-token rotation, password hashing, OTP verification, forgot/reset password, roles and permissions, profile endpoints, audit logs. |
 | **3 (done)** | Property management backend | Property CRUD, validation, approval workflow, specifications, amenities, archive, publish, sold/rented, assignment, public property APIs, Cloudinary image/document uploads, favorites, saved searches, tests and docs. Property view tracking and enquiry/recently-viewed endpoints move to Sprint 4–5. |
-| **4** | Locations, search and filters | Hierarchical location CRUD, unique SEO-friendly location pages, advanced property filters, sorting, pagination, autocomplete, shareable search URLs. |
+| **4 (done)** | Locations, search and filters | Hierarchical location CRUD and SEO location pages, developer endpoints, advanced property filters with location-hierarchy matching and slug filters, extra sorts, pagination, autocomplete, filter metadata, shareable search URLs, tests and docs. |
 | **5** | Enquiries and lead management | Enquiry form API, spam protection, lead creation and assignment, agent follow-ups, status tracking, notifications, admin and agent APIs. |
 | **6** | Public React frontend | Full homepage, all property and location pages, developer pages, comparison, blog pages, auth pages, policies, SSR/prerendering, sitemap, robots, structured data. |
 | **7** | Admin dashboard and WordPress | `/admin/` analytics and all management modules, agent dashboard, headless WordPress at `cms.landsadda.com` feeding `landsadda.com/blog/`, SEO settings. |
@@ -541,7 +577,8 @@ Logs are structured JSON from Pino. Set `LOG_LEVEL=debug` for more detail and `L
 - Media uploads check file size, declared MIME type and file signature (magic bytes). Images are limited to 5 MB and documents to 10 MB. Private documents are uploaded to Cloudinary as authenticated raw assets, never appear in public property responses, and downloads use 5-minute signed URLs. Deleting media removes the Cloudinary asset before the database row.
 - Cloudinary credentials stay in environment variables; the API secret is never returned or logged. When the keys are not set, media uploads and private downloads return `503 MEDIA_NOT_CONFIGURED`.
 - Favorites and saved searches are always scoped to the authenticated user; another user's saved search id returns `404`. Saved search filters reject unknown keys.
-- Audit logs record media, favorite and saved search events without file contents or secrets.
+- Location and developer management requires `taxonomies.manage`. Hierarchy rank, cycle, child and in-use checks protect location integrity. Slugs are validated. Public location, developer, search and property endpoints only expose active, non-deleted records (and only published properties). Unknown slug filters return an empty list, not an error.
+- Audit logs record media, favorite, saved search, location and developer events without file contents or secrets.
 - Not yet implemented (later sprints): a real email or SMS delivery provider, CSRF protection for cookie-based sessions, HTTPS termination, backup automation, and automated checks against live Cloudinary and MySQL 8 (the build environment used a mocked Cloudinary SDK and MariaDB 11.4).
 
 ---

@@ -20,8 +20,11 @@ export const PROPERTY_FIXTURES = {
     apartments: '11111111-1111-4111-8111-111111111112',
   },
   locations: {
+    india: '22222222-2222-4222-8222-222222222226',
+    telangana: '22222222-2222-4222-8222-222222222225',
     hyderabad: '22222222-2222-4222-8222-222222222221',
     shadnagar: '22222222-2222-4222-8222-222222222222',
+    kadthal: '22222222-2222-4222-8222-222222222223',
   },
   developer: '33333333-3333-4333-8333-333333333331',
   amenities: {
@@ -65,7 +68,24 @@ export function createInMemoryPropertyRepository(
 
   const locations: LocationLookup[] = [
     {
+      id: PROPERTY_FIXTURES.locations.india,
+      parentId: null,
+      name: 'India',
+      slug: 'india',
+      isActive: true,
+      deletedAt: null,
+    },
+    {
+      id: PROPERTY_FIXTURES.locations.telangana,
+      parentId: PROPERTY_FIXTURES.locations.india,
+      name: 'Telangana',
+      slug: 'telangana',
+      isActive: true,
+      deletedAt: null,
+    },
+    {
       id: PROPERTY_FIXTURES.locations.hyderabad,
+      parentId: PROPERTY_FIXTURES.locations.telangana,
       name: 'Hyderabad',
       slug: 'hyderabad',
       isActive: true,
@@ -73,8 +93,17 @@ export function createInMemoryPropertyRepository(
     },
     {
       id: PROPERTY_FIXTURES.locations.shadnagar,
+      parentId: PROPERTY_FIXTURES.locations.hyderabad,
       name: 'Shadnagar',
       slug: 'shadnagar',
+      isActive: true,
+      deletedAt: null,
+    },
+    {
+      id: PROPERTY_FIXTURES.locations.kadthal,
+      parentId: PROPERTY_FIXTURES.locations.shadnagar,
+      name: 'Kadthal',
+      slug: 'kadthal',
       isActive: true,
       deletedAt: null,
     },
@@ -85,6 +114,7 @@ export function createInMemoryPropertyRepository(
       id: PROPERTY_FIXTURES.developer,
       name: 'Sunrise Developers',
       slug: 'sunrise-developers',
+      isActive: true,
       deletedAt: null,
     },
   ];
@@ -95,6 +125,7 @@ export function createInMemoryPropertyRepository(
       name: 'Gated Community',
       slug: 'gated-community',
       icon: 'shield-check',
+      category: 'Security',
       isActive: true,
     },
     {
@@ -102,6 +133,7 @@ export function createInMemoryPropertyRepository(
       name: 'Water Supply',
       slug: 'water-supply',
       icon: 'droplets',
+      category: 'Infrastructure',
       isActive: true,
     },
   ];
@@ -269,7 +301,9 @@ export function createInMemoryPropertyRepository(
     },
 
     async listProperties(filters: PropertyListFilters) {
-      const searchText = filters.q?.toLowerCase();
+      const searchTerms = filters.q
+        ? filters.q.toLowerCase().trim().split(/\s+/).filter(Boolean)
+        : [];
 
       const filtered = properties.filter((property) => {
         if (property.deletedAt !== null) return false;
@@ -277,7 +311,22 @@ export function createInMemoryPropertyRepository(
         if (filters.category && property.category !== filters.category) return false;
         if (filters.listingType && property.listingType !== filters.listingType) return false;
         if (filters.propertyTypeId && property.propertyTypeId !== filters.propertyTypeId) return false;
-        if (filters.locationId && property.locationId !== filters.locationId) return false;
+
+        if (filters.locationIds && filters.locationIds.length > 0) {
+          if (!filters.locationIds.includes(property.locationId)) return false;
+        } else if (filters.locationId && property.locationId !== filters.locationId) {
+          return false;
+        }
+
+        if (filters.developerId && property.developerId !== filters.developerId) return false;
+
+        if (filters.amenityIds && filters.amenityIds.length > 0) {
+          const hasAll = filters.amenityIds.every((id) =>
+            property.amenities.some((amenity) => amenity.id === id),
+          );
+          if (!hasAll) return false;
+        }
+
         if (filters.facing && property.facing !== filters.facing) return false;
         if (filters.approvalType && property.approvalType !== filters.approvalType) return false;
         if (filters.featured !== undefined && property.isFeatured !== filters.featured) return false;
@@ -286,9 +335,9 @@ export function createInMemoryPropertyRepository(
         if (filters.minArea !== undefined && property.area < filters.minArea) return false;
         if (filters.maxArea !== undefined && property.area > filters.maxArea) return false;
 
-        if (searchText) {
-          const haystack = `${property.title} ${property.address} ${property.description} ${property.location.name}`.toLowerCase();
-          if (!haystack.includes(searchText)) return false;
+        if (searchTerms.length > 0) {
+          const haystack = `${property.title} ${property.address} ${property.description} ${property.location.name} ${property.developer?.name ?? ''} ${property.propertyType.name}`.toLowerCase();
+          if (!searchTerms.every((term) => haystack.includes(term))) return false;
         }
 
         return true;
@@ -298,6 +347,8 @@ export function createInMemoryPropertyRepository(
 
       indexed.sort((left, right) => {
         switch (filters.sort) {
+          case 'oldest':
+            return left.property.createdAt.getTime() - right.property.createdAt.getTime() || left.index - right.index;
           case 'price_asc':
             return left.property.price - right.property.price || right.index - left.index;
           case 'price_desc':
@@ -306,6 +357,16 @@ export function createInMemoryPropertyRepository(
             return left.property.area - right.property.area || right.index - left.index;
           case 'area_desc':
             return right.property.area - left.property.area || right.index - left.index;
+          case 'price_per_sq_yard_asc':
+            return (
+              (left.property.pricePerSqYard ?? 0) - (right.property.pricePerSqYard ?? 0) ||
+              right.index - left.index
+            );
+          case 'price_per_sq_yard_desc':
+            return (
+              (right.property.pricePerSqYard ?? 0) - (left.property.pricePerSqYard ?? 0) ||
+              right.index - left.index
+            );
           default:
             return (
               right.property.createdAt.getTime() - left.property.createdAt.getTime() ||
@@ -412,6 +473,85 @@ export function createInMemoryPropertyRepository(
 
     async findUserForAssignment(userId: string) {
       return (await options.findUser?.(userId)) ?? null;
+    },
+
+    async findPropertyTypeBySlug(slug) {
+      return propertyTypes.find((type) => type.slug === slug && type.isActive) ?? null;
+    },
+
+    async findLocationIdsBySlug(slug) {
+      const root = locations.find(
+        (location) => location.slug === slug && location.isActive && location.deletedAt === null,
+      );
+
+      if (!root) return null;
+
+      const ids = [root.id];
+      const queue = [root.id];
+
+      while (queue.length > 0) {
+        const current = queue.shift()!;
+
+        for (const location of locations) {
+          if (
+            location.parentId === current &&
+            location.isActive &&
+            location.deletedAt === null &&
+            !ids.includes(location.id)
+          ) {
+            ids.push(location.id);
+            queue.push(location.id);
+          }
+        }
+      }
+
+      return ids;
+    },
+
+    async findDeveloperIdBySlug(slug) {
+      const developer = developers.find(
+        (item) => item.slug === slug && item.isActive && item.deletedAt === null,
+      );
+      return developer?.id ?? null;
+    },
+
+    async findAmenityIdsBySlugs(slugs) {
+      const unique = [...new Set(slugs)];
+      const ids: string[] = [];
+
+      for (const slug of unique) {
+        const amenity = amenities.find((item) => item.slug === slug && item.isActive);
+        if (!amenity) return null;
+        ids.push(amenity.id);
+      }
+
+      return ids;
+    },
+
+    async listPropertyTypes() {
+      return clone(propertyTypes.filter((type) => type.isActive));
+    },
+
+    async listAmenities() {
+      return clone(amenities.filter((amenity) => amenity.isActive));
+    },
+
+    async getPublishedRanges() {
+      const published = properties.filter(
+        (property) => property.deletedAt === null && property.status === 'PUBLISHED',
+      );
+
+      if (published.length === 0) return null;
+
+      const prices = published.map((property) => property.price);
+      const areas = published.map((property) => property.area);
+
+      return {
+        minPrice: Math.min(...prices),
+        maxPrice: Math.max(...prices),
+        minArea: Math.min(...areas),
+        maxArea: Math.max(...areas),
+      };
     },
 
     async recordAuditLog(entry: AuditLogEntry) {

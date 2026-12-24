@@ -1,6 +1,6 @@
 # LANDSADDA API — v1
 
-**Status:** Sprint 1 foundation + Sprint 2 authentication, roles, permissions, profile, OTP verification and password recovery + Sprint 3 property management (CRUD, approval workflow, public read API, Cloudinary image and document uploads, favorites and saved searches). The endpoints under **Implemented** are live. The endpoints under **Planned** describe the agreed contract and are not available yet.
+**Status:** Sprint 1 foundation + Sprint 2 authentication, roles, permissions, profile, OTP verification and password recovery + Sprint 3 property management (CRUD, approval workflow, public read API, Cloudinary image and document uploads, favorites and saved searches) + Sprint 4 locations, developers, advanced search, autocomplete and shareable search URLs. The endpoints under **Implemented** are live. The endpoints under **Planned** describe the agreed contract and are not available yet.
 
 | Environment | Base URL |
 | --- | --- |
@@ -75,8 +75,10 @@ Paginated endpoints will add `meta.pagination`:
 | 400 | `OTP_EXPIRED` | OTP or reset code has expired. |
 | 429 | `OTP_ATTEMPTS_EXCEEDED` | Too many wrong codes. Request a new code. |
 | 400 | `INVALID_PROPERTY_TYPE` / `INVALID_LOCATION` / `INVALID_DEVELOPER` / `INVALID_AMENITY` / `INVALID_AGENT` | A property reference or agent is invalid. |
+| 400 | `INVALID_LOCATION_PARENT` | The parent location or location type breaks the location hierarchy. |
 | 400 | `FILE_REQUIRED` / `INVALID_FILE` / `INVALID_UPLOAD` | Upload has no file, the file is empty, or it uses the wrong field. |
 | 404 | `PROPERTY_NOT_FOUND` | Property does not exist or is not available. |
+| 404 | `LOCATION_NOT_FOUND` / `DEVELOPER_NOT_FOUND` | Location or developer does not exist, is inactive, or is deleted. |
 | 404 | `IMAGE_NOT_FOUND` / `DOCUMENT_NOT_FOUND` / `SAVED_SEARCH_NOT_FOUND` | Media item or saved search does not exist or is not available to the caller. |
 | 409 | `SAVED_SEARCH_LIMIT_REACHED` | The user already has 50 saved searches. |
 | 413 | `FILE_TOO_LARGE` | Image is over 5 MB or document is over 10 MB. |
@@ -84,7 +86,9 @@ Paginated endpoints will add `meta.pagination`:
 | 502 | `MEDIA_STORAGE_ERROR` | Cloudinary rejected a request or could not be reached. |
 | 503 | `MEDIA_NOT_CONFIGURED` | Cloudinary keys are not set on the server. |
 | 409 | `INVALID_STATUS_TRANSITION` | The property workflow step is not allowed from the current status. |
-| 409 | `SLUG_CONFLICT` | A unique slug could not be generated from the title. |
+| 409 | `SLUG_CONFLICT` | A unique slug for a property, location or developer could not be generated, or an explicit slug is already in use. |
+| 409 | `LOCATION_HAS_CHILDREN` | The location still has child locations. |
+| 409 | `LOCATION_IN_USE` / `DEVELOPER_IN_USE` | Properties still reference the location or developer. |
 | 403 | `FORBIDDEN` / `CORS_ORIGIN_DENIED` | Role or origin is not allowed. |
 | 403 | `ACCOUNT_INACTIVE` | Account status is not `ACTIVE`. |
 | 403 | `AGENT_PROFILE_FORBIDDEN` | A non-agent user tried to change agent profile fields. |
@@ -413,7 +417,7 @@ Errors: `401 UNAUTHORIZED`, `403 FORBIDDEN`.
 
 ### Audit log
 
-The API writes audit records to `audit_logs` for: `auth.register`, `auth.login`, `auth.login_otp`, `auth.logout`, `auth.refresh_token_reused`, `auth.otp_requested`, `auth.email_verified`, `auth.phone_verified`, `auth.password_reset_requested`, `auth.password_reset`, `user.profile_updated`, `user.password_changed`, `property.created`, `property.updated`, `property.deleted`, `property.submitted`, `property.approved`, `property.rejected`, `property.published`, `property.status_changed`, `property.assigned`, `property.image_uploaded`, `property.image_deleted`, `property.document_uploaded`, `property.document_deleted`, `favorite.added`, `favorite.removed`, `saved_search.created`, `saved_search.updated`, `saved_search.deleted`. Entries store the user id, action, entity, IP address, user agent, request id and non-sensitive new values. Codes and passwords are never written to the audit log. A failed audit write is logged but does not fail the request.
+The API writes audit records to `audit_logs` for: `auth.register`, `auth.login`, `auth.login_otp`, `auth.logout`, `auth.refresh_token_reused`, `auth.otp_requested`, `auth.email_verified`, `auth.phone_verified`, `auth.password_reset_requested`, `auth.password_reset`, `user.profile_updated`, `user.password_changed`, `property.created`, `property.updated`, `property.deleted`, `property.submitted`, `property.approved`, `property.rejected`, `property.published`, `property.status_changed`, `property.assigned`, `property.image_uploaded`, `property.image_deleted`, `property.document_uploaded`, `property.document_deleted`, `favorite.added`, `favorite.removed`, `saved_search.created`, `saved_search.updated`, `saved_search.deleted`. Entries store the user id, action, entity, IP address, user agent, request id and non-sensitive new values. Codes and passwords are never written to the audit log. A failed audit write is logged but does not fail the request. Sprint 4 adds `location.created`, `location.updated`, `location.deleted`, `developer.created`, `developer.updated` and `developer.deleted`.
 
 ### Properties
 
@@ -428,7 +432,19 @@ Money values (`price`, `pricePerSqYard`) and `area` are returned as JSON numbers
 | `GET` | `/api/v1/properties/latest` | Newest published. `limit` default 6, max 24. |
 | `GET` | `/api/v1/properties/:slug` | Full detail of a published property. Other statuses return `404 PROPERTY_NOT_FOUND`. |
 
-`GET /properties` filters: `q` (matches title, address, description and location name), `category`, `listingType`, `propertyTypeId`, `locationId`, `minPrice`, `maxPrice`, `minArea`, `maxArea`, `facing`, `approvalType`, `featured=true|false`, `sort` (`newest` default, `price_asc`, `price_desc`, `area_asc`, `area_desc`), `page` (default 1) and `limit` (default 12, max 48). `maxPrice` must be at least `minPrice`, and `maxArea` at least `minArea`.
+`GET /properties` filters:
+
+- `q`: every word must match the title, address, description, location name, developer name or property type name. Words are separated by spaces.
+- `category`, `listingType`, `facing`, `approvalType`, `featured=true|false`.
+- `propertyTypeId` (UUID) or `type` (property type slug, for example `open-plots`). Do not send both.
+- `locationId` (UUID, exact location) or `location` (location slug). `location` also matches active child locations, so `location=hyderabad` includes plots in Shadnagar and Kadthal. Do not send both.
+- `developer` (developer slug).
+- `amenities`: comma-separated amenity slugs (`amenities=gated-community,water-supply`). A property must have all listed amenities. At most 10 slugs.
+- `minPrice`, `maxPrice`, `minArea`, `maxArea`.
+- `sort`: `newest` (default), `oldest`, `price_asc`, `price_desc`, `area_asc`, `area_desc`, `price_per_sq_yard_asc`, `price_per_sq_yard_desc`.
+- `page` (default 1) and `limit` (default 12, max 48).
+
+`maxPrice` must be at least `minPrice`, and `maxArea` at least `minArea`. Sending both `propertyTypeId` and `type`, or both `locationId` and `location`, returns `422 VALIDATION_ERROR`. A well-formed slug that does not match an active record (unknown location, type, developer or amenity) returns `200` with an empty list, so shared URLs stay stable after a record is retired. Invalid slugs, too many amenities and unknown sort values return `422`.
 
 A summary item contains: `id`, `title`, `slug`, `category`, `listingType`, `status`, `price`, `pricePerSqYard`, `area`, `areaUnit`, `address`, `propertyType`, `location`, `developer`, `isFeatured`, `primaryImage`, `publishedAt`, `createdAt`, `updatedAt`. Detail adds `description`, `propertyTypeId`, `locationId`, `developerId`, `latitude`, `longitude`, `facing`, `approvalType`, `reraNumber`, `videoUrl`, `seoTitle`, `seoDescription`, `rejectionReason`, workflow timestamps, `createdBy`, `assignedAgent`, `images`, `amenities` and `specifications`.
 
@@ -569,7 +585,7 @@ A saved search has this shape:
 }
 ```
 
-`filters` accepts only these optional keys: `q` (1–120 characters), `category`, `listingType`, `propertyTypeId` (UUID), `locationId` (UUID), `minPrice`, `maxPrice`, `minArea`, `maxArea` (numbers ≥ 0), `facing`, `approvalType`, `featured` (boolean) and `sort`. Unknown keys return `422 VALIDATION_ERROR`. `maxPrice` must be at least `minPrice`, and `maxArea` at least `minArea`. Filters are stored as JSON.
+`filters` accepts only these optional keys: `q` (1–120 characters), `category`, `listingType`, `propertyTypeId` (UUID), `type` (property type slug), `locationId` (UUID), `location` (location slug; includes child locations), `developer` (developer slug), `amenities` (array of up to 10 amenity slugs; a property must have all), `minPrice`, `maxPrice`, `minArea`, `maxArea` (numbers ≥ 0), `facing`, `approvalType`, `featured` (boolean) and `sort` (any value accepted by `GET /properties`). Unknown keys return `422 VALIDATION_ERROR`. Do not send both `propertyTypeId` and `type`, or both `locationId` and `location`. `maxPrice` must be at least `minPrice`, and `maxArea` at least `minArea`. Filters are stored as JSON.
 
 | Method | Path | Notes |
 | --- | --- | --- |
@@ -582,18 +598,163 @@ A saved search has this shape:
 
 `alertEnabled` is stored for later notification work; sending alerts is not part of Sprint 3. Audit entries: `saved_search.created`, `saved_search.updated`, `saved_search.deleted`.
 
+### Locations
+
+Public location endpoints return active, non-deleted locations only. Each location has a unique SEO-friendly `slug` and its own `seoTitle` and `seoDescription`, so every location has one indexable page. Management endpoints require `Authorization: Bearer <accessToken>` and the `taxonomies.manage` permission (Admin, Manager and Super Admin roles). The `/admin/locations` screens arrive in Sprint 7 and use these endpoints.
+
+#### Public endpoints
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| `GET` | `/api/v1/locations` | List active locations. Filters: `type` (`COUNTRY`, `STATE`, `DISTRICT`, `CITY`, `MANDAL`, `LOCALITY`, `VILLAGE`, `NEIGHBORHOOD`), `parentId` (UUID) or `parent` (parent slug), `featured=true|false`, `q` (matches name or slug), `page` (default 1) and `limit` (default 50, max 100). Sorted by name. Pagination in `meta.pagination`. |
+| `GET` | `/api/v1/locations/featured` | Active featured locations. `limit` default 8, max 24. |
+| `GET` | `/api/v1/locations/tree` | Full hierarchy of active locations as nested nodes `{ id, name, slug, type, isFeatured, children }`. |
+| `GET` | `/api/v1/locations/:slug` | Public location page. Unknown, inactive or deleted slugs return `404 LOCATION_NOT_FOUND`. |
+
+A location summary contains `id`, `parentId`, `name`, `slug`, `type`, `description`, `featuredImageUrl`, `latitude`, `longitude`, `isFeatured`, `isActive`, `seoTitle`, `seoDescription`, `createdAt` and `updatedAt`. The public detail adds:
+
+- `breadcrumbs`: root to current location, each `{ id, name, slug, type }`.
+- `children`: active child locations, each `{ id, name, slug, type, isFeatured, isActive }`.
+- `publishedPropertyCount`: published properties in this location and its active child locations.
+
+Do not send both `parentId` and `parent`. Location pages link to `GET /api/v1/properties?location=<slug>`; that filter includes child locations.
+
+#### Management endpoints
+
+| Method | Path | Permission | Notes |
+| --- | --- | --- | --- |
+| `GET` | `/api/v1/locations/id/:id` | `taxonomies.manage` | Read any non-deleted location, including inactive ones. Children include inactive locations. |
+| `POST` | `/api/v1/locations` | `taxonomies.manage` | Create a location. Returns `201` with the detail. |
+| `PATCH` | `/api/v1/locations/:id` | `taxonomies.manage` | Update fields, parent or type. An empty body returns `422`. |
+| `DELETE` | `/api/v1/locations/:id` | `taxonomies.manage` | Soft delete. Returns `{ "deleted": true }`. |
+
+Create body:
+
+```json
+{
+  "name": "Shadnagar",
+  "type": "MANDAL",
+  "parentId": "uuid",
+  "description": "A fast-growing mandal near Hyderabad.",
+  "featuredImageUrl": "https://cdn.example.com/shadnagar.jpg",
+  "latitude": 17.07,
+  "longitude": 78.205,
+  "isFeatured": true,
+  "isActive": true,
+  "seoTitle": "Open Plots and Villa Plots in Shadnagar | LANDSADDA",
+  "seoDescription": "Compare approved plots in Shadnagar."
+}
+```
+
+Fields: `name` (2–160), optional `slug` (2–180, lowercase letters, numbers and single hyphens), `type` (required), optional `parentId`, `description` (max 10000), `featuredImageUrl` (URL, max 1000), `latitude` + `longitude` together, `isFeatured`, `isActive`, `seoTitle` (max 200) and `seoDescription` (max 500). Without `slug`, the API builds one from the name and adds `-2`, `-3` and so on when needed. An explicit slug that is already used returns `409 SLUG_CONFLICT`.
+
+Hierarchy rules (violations return `400 INVALID_LOCATION_PARENT`):
+
+- A `COUNTRY` is always a top-level location (`parentId: null`).
+- Every other type needs a parent. The parent must exist and have a higher level. Levels from high to low: `COUNTRY`, `STATE`, `DISTRICT`, `CITY`, `MANDAL`, `LOCALITY`, then `VILLAGE` and `NEIGHBORHOOD` (same level). Levels may be skipped (for example a `CITY` under a `STATE`).
+- A location cannot move under itself or one of its children.
+- A type change must still fit the parent and all child locations.
+
+A location cannot be deleted while it has child locations (`409 LOCATION_HAS_CHILDREN`) or non-deleted properties (`409 LOCATION_IN_USE`). Audit entries: `location.created`, `location.updated`, `location.deleted`.
+
+### Developers
+
+Public developer endpoints return active, non-deleted developers only. Management endpoints require `taxonomies.manage`.
+
+| Method | Path | Auth | Notes |
+| --- | --- | --- | --- |
+| `GET` | `/api/v1/developers` | Public | List active developers. Filters: `q` (name or slug), `featured=true|false`, `page` (default 1), `limit` (default 12, max 48). Featured developers come first, then by name. |
+| `GET` | `/api/v1/developers/:slug` | Public | Developer page with `publishedPropertyCount`. Unknown, inactive or deleted slugs return `404 DEVELOPER_NOT_FOUND`. |
+| `GET` | `/api/v1/developers/id/:id` | `taxonomies.manage` | Read any non-deleted developer, including inactive ones. |
+| `POST` | `/api/v1/developers` | `taxonomies.manage` | Create a developer. Returns `201`. |
+| `PATCH` | `/api/v1/developers/:id` | `taxonomies.manage` | Update a developer. An empty body returns `422`. |
+| `DELETE` | `/api/v1/developers/:id` | `taxonomies.manage` | Soft delete. Returns `{ "deleted": true }`. |
+
+A developer has `id`, `name`, `slug`, `description`, `logoUrl`, `coverImageUrl`, `websiteUrl`, `email`, `phone`, `foundedYear`, `headquarters`, `isFeatured`, `isActive`, `seoTitle`, `seoDescription`, `createdAt` and `updatedAt`; the public detail adds `publishedPropertyCount`. `name` is 2–180 characters; optional `slug` (2–200); `description` max 10000; URLs must be valid (images max 1000, website max 500); `email` must be valid; `phone` is an Indian mobile number (spaces and hyphens are removed); `foundedYear` is 1800–2100; `headquarters` max 200; `seoTitle` max 200; `seoDescription` max 500. Without `slug`, the API builds a unique slug from the name. An explicit slug in use returns `409 SLUG_CONFLICT`.
+
+A developer with non-deleted properties cannot be deleted (`409 DEVELOPER_IN_USE`). Audit entries: `developer.created`, `developer.updated`, `developer.deleted`.
+
+### Search and filters
+
+Public search helpers for the property search box and filter panel. No authentication is needed.
+
+#### Shareable search URLs
+
+`GET /api/v1/properties` and saved searches share the same filter names. List filters use readable slugs (`location=shadnagar`, `type=open-plots`, `developer=sunrise-developers`, `amenities=gated-community,water-supply`), so a search is fully described by its query string. The validation package exports `serializePropertySearchQuery` to build one stable query string. It writes keys in a fixed order, joins amenity slugs with commas, encodes values and drops defaults (`sort=newest`, `page=1`, `limit=12`), so equal searches get the same URL.
+
+```ts
+import { serializePropertySearchQuery } from '@landsadda/validation';
+
+const query = serializePropertySearchQuery({
+  location: 'shadnagar',
+  amenities: ['gated-community', 'water-supply'],
+  minPrice: 1000000,
+  maxPrice: 5000000,
+  sort: 'price_asc',
+});
+// "location=shadnagar&amenities=gated-community,water-supply&minPrice=1000000&maxPrice=5000000&sort=price_asc"
+```
+
+The helper validates the input and throws on unknown keys, conflicting filters, bad slugs or `minPrice` > `maxPrice`. Use it for canonical links, share buttons and saved-search links.
+
+#### `GET /api/v1/search/autocomplete`
+
+Query: `q` (required, 2–120 characters after trim) and `limit` (1–10 per group, default 5). Returns active location suggestions (name or slug contains the text, name prefixes first) with a root-to-location `path`, and published property suggestions (same multi-word match as `GET /properties?q=`). Draft, sold, rented, archived and deleted properties never appear.
+
+```json
+{
+  "success": true,
+  "data": {
+    "query": "sha",
+    "locations": [
+      {
+        "id": "uuid",
+        "name": "Shadnagar",
+        "slug": "shadnagar",
+        "type": "MANDAL",
+        "path": "India > Telangana > Hyderabad > Shadnagar"
+      }
+    ],
+    "properties": [
+      {
+        "id": "uuid",
+        "title": "Gated Villa Plot in Shadnagar",
+        "slug": "gated-villa-plot-in-shadnagar",
+        "price": 4500000,
+        "listingType": "SALE",
+        "category": "OPEN_PLOTS",
+        "location": { "id": "uuid", "name": "Shadnagar", "slug": "shadnagar" },
+        "primaryImageUrl": null
+      }
+    ]
+  },
+  "meta": { "requestId": "…", "timestamp": "…" }
+}
+```
+
+Errors: `422 VALIDATION_ERROR` for a missing or too-short `q`, or a `limit` outside 1–10.
+
+#### `GET /api/v1/search/filters`
+
+Returns filter metadata for the public search UI:
+
+- `categories`, `listingTypes`, `facings`, `approvalTypes` and `sortOptions`: arrays of `{ value, label }`.
+- `propertyTypes`: active property types `{ id, name, slug, category }`.
+- `locations`: active locations `{ id, name, slug, type, parentId }`, sorted by name.
+- `amenities`: active amenities `{ id, name, slug, icon, category }`.
+- `priceRange` and `areaRange`: `{ min, max }` over published properties, or `null` when no published property exists.
+
+Sort values: `newest`, `oldest`, `price_asc`, `price_desc`, `area_asc`, `area_desc`, `price_per_sq_yard_asc`, `price_per_sq_yard_desc`.
+
 ## Planned endpoints
 
 These are part of the product contract and will be implemented in the listed sprint. They are **not** available yet.
 
 | Area | Endpoints | Sprint |
 | --- | --- | --- |
-| Users | `GET /users/me/enquiries`, `GET /users/me/recently-viewed`, property view tracking | 4–5 |
-| Properties (search expansion) | Full location-hierarchy filter, autocomplete and shareable search URLs | 4 |
-| Locations | `GET /locations`, `GET /locations/:slug`, admin CRUD under `/admin/locations` | 4 |
-| Developers | `GET /developers`, `GET /developers/:slug`, admin CRUD under `/admin/developers` | 4 |
+| Users | `GET /users/me/enquiries`, `GET /users/me/recently-viewed`, property view tracking | 5 |
 | Enquiries and leads | `POST /enquiries`, `GET /admin/enquiries`, `GET /admin/enquiries/:id`, `POST /admin/enquiries/:id/assign`, `GET /admin/leads`, `PATCH /admin/leads/:id/status`, `POST /admin/leads/:id/activities`, `GET /agent/leads` | 5 |
-| Admin | `GET /admin/dashboard`, CRUD for users, agents, properties, locations, developers, amenities, media, banners, SEO and settings, `GET /admin/reports`, `GET /admin/audit-logs`, role and permission management | 7 |
+| Admin | `GET /admin/dashboard`, CRUD for users, agents, properties, amenities, media, banners, SEO and settings, `GET /admin/reports`, `GET /admin/audit-logs`, role and permission management. Location and developer management APIs are live at `/locations` and `/developers` since Sprint 4; the `/admin/` screens arrive in Sprint 7. | 7 |
 | Agent | `GET /agent/properties`, `PATCH /agent/properties/:id`, `GET /agent/leads`, `POST /agent/leads/:id/activities`, `GET/PATCH /agent/profile` | 7 |
 | SEO | `GET /sitemap.xml`, `GET /robots.txt` (served by the web/SSR layer with data from the API) | 6 |
 | Blog | Not part of this API. The React blog reads the headless WordPress REST API at `cms.landsadda.com` through a server-side adapter. | 7 |
@@ -612,8 +773,9 @@ These are part of the product contract and will be implemented in the listed spr
 - Property module: `apps/api/src/modules/properties/`
 - Media modules: `apps/api/src/modules/media/` (routes, service, Prisma repository, Cloudinary storage adapter)
 - Engagement modules: `apps/api/src/modules/favorites/`, `apps/api/src/modules/saved-searches/`
+- Location, developer and search modules: `apps/api/src/modules/locations/`, `apps/api/src/modules/developers/`, `apps/api/src/modules/search/`
 - Auth middleware: `apps/api/src/middleware/authenticate.ts`
 - Error handling: `apps/api/src/middleware/error-handler.ts`
 - Shared contracts: `packages/shared-types/src/index.ts`
 - Shared validation: `packages/validation/src/index.ts`
-- Tests: `apps/api/tests/health.test.ts`, `apps/api/tests/auth.test.ts`, `apps/api/tests/otp.test.ts`, `apps/api/tests/properties.test.ts`, `apps/api/tests/properties.repository.test.ts`, `apps/api/tests/properties.repository.mysql.test.ts`, `apps/api/tests/media.test.ts`, `apps/api/tests/favorites.test.ts`, `apps/api/tests/saved-searches.test.ts`, `apps/api/tests/engagement.repository.test.ts`, `apps/api/tests/cloudinary.storage.test.ts`
+- Tests: `apps/api/tests/health.test.ts`, `apps/api/tests/auth.test.ts`, `apps/api/tests/otp.test.ts`, `apps/api/tests/properties.test.ts`, `apps/api/tests/properties.repository.test.ts`, `apps/api/tests/properties.repository.mysql.test.ts`, `apps/api/tests/media.test.ts`, `apps/api/tests/favorites.test.ts`, `apps/api/tests/saved-searches.test.ts`, `apps/api/tests/engagement.repository.test.ts`, `apps/api/tests/cloudinary.storage.test.ts`, `apps/api/tests/locations.test.ts`, `apps/api/tests/developers.test.ts`, `apps/api/tests/search.test.ts`, `apps/api/tests/taxonomy.repository.test.ts`

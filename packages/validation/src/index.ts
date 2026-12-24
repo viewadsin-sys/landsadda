@@ -24,13 +24,50 @@ export const indianMobileSchema = z
     'Enter a valid 10-digit Indian mobile number',
   );
 
+const SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
 export const slugSchema = z
   .string()
   .trim()
   .toLowerCase()
   .min(2, 'Slug is too short')
   .max(220, 'Slug is too long')
-  .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, 'Use lowercase letters, numbers and single hyphens only');
+  .regex(SLUG_PATTERN, 'Use lowercase letters, numbers and single hyphens only');
+
+/** Trims text and collapses runs of whitespace. Empty text becomes undefined. */
+const queryText = (max: number) =>
+  z.preprocess(
+    (value) => {
+      if (typeof value !== 'string') return value;
+      const normalized = value.trim().replace(/\s+/g, ' ');
+      return normalized === '' ? undefined : normalized;
+    },
+    z.string().max(max, 'Search text is too long').optional(),
+  );
+
+const querySlug = (max: number) =>
+  z
+    .string()
+    .trim()
+    .toLowerCase()
+    .max(max, 'Slug is too long')
+    .regex(SLUG_PATTERN, 'Use a valid slug');
+
+const slugListSchema = z.array(slugSchema).max(10, 'Select at most 10 amenities');
+
+/** Accepts comma-separated slugs (amenities=a,b) or repeated query keys. */
+const querySlugList = z.preprocess(
+  (value) => {
+    if (value === undefined) return undefined;
+    const raw = Array.isArray(value) ? value.join(',') : String(value);
+    const items = raw
+      .split(',')
+      .map((item) => item.trim().toLowerCase())
+      .filter(Boolean);
+    return items.length === 0 ? undefined : [...new Set(items)];
+  },
+  slugListSchema.optional(),
+);
 
 export const paginationQuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
@@ -292,10 +329,13 @@ export const approvalTypeSchema = z.enum(['HMDA', 'DTCP', 'RERA', 'OTHER', 'NOT_
 
 export const propertySortSchema = z.enum([
   'newest',
+  'oldest',
   'price_asc',
   'price_desc',
   'area_asc',
   'area_desc',
+  'price_per_sq_yard_asc',
+  'price_per_sq_yard_desc',
 ]);
 
 const optionalNullable = <T extends z.ZodTypeAny>(schema: T) =>
@@ -423,11 +463,19 @@ const booleanQuery = z.preprocess((value) => {
 
 export const propertyListQuerySchema = z
   .object({
-    q: z.string().trim().max(120, 'Search text is too long').optional(),
+    q: queryText(120),
     category: propertyCategorySchema.optional(),
     listingType: listingTypeSchema.optional(),
     propertyTypeId: uuidSchema.optional(),
+    /** Property type slug, for example "open-plots". */
+    type: querySlug(140).optional(),
     locationId: uuidSchema.optional(),
+    /** Location slug. Also matches child locations. */
+    location: querySlug(180).optional(),
+    /** Developer slug. */
+    developer: querySlug(200).optional(),
+    /** Comma-separated amenity slugs. A property must have all of them. */
+    amenities: querySlugList,
     minPrice: z.coerce.number().min(0).optional(),
     maxPrice: z.coerce.number().min(0).optional(),
     minArea: z.coerce.number().min(0).optional(),
@@ -445,6 +493,12 @@ export const propertyListQuerySchema = z
     }
     if (value.minArea !== undefined && value.maxArea !== undefined && value.minArea > value.maxArea) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['maxArea'], message: 'maxArea must be greater than or equal to minArea' });
+    }
+    if (value.propertyTypeId && value.type) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['type'], message: 'Use either propertyTypeId or type, not both' });
+    }
+    if (value.locationId && value.location) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['location'], message: 'Use either locationId or location, not both' });
     }
   });
 
@@ -555,7 +609,11 @@ export const savedSearchFiltersSchema = z
     category: propertyCategorySchema.optional(),
     listingType: listingTypeSchema.optional(),
     propertyTypeId: uuidSchema.optional(),
+    type: querySlug(140).optional(),
     locationId: uuidSchema.optional(),
+    location: querySlug(180).optional(),
+    developer: querySlug(200).optional(),
+    amenities: slugListSchema.optional(),
     minPrice: z.number().min(0, 'Minimum price cannot be negative').optional(),
     maxPrice: z.number().min(0, 'Maximum price cannot be negative').optional(),
     minArea: z.number().min(0, 'Minimum area cannot be negative').optional(),
@@ -579,6 +637,20 @@ export const savedSearchFiltersSchema = z
         code: z.ZodIssueCode.custom,
         path: ['maxArea'],
         message: 'maxArea must be greater than or equal to minArea',
+      });
+    }
+    if (value.propertyTypeId && value.type) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['type'],
+        message: 'Use either propertyTypeId or type, not both',
+      });
+    }
+    if (value.locationId && value.location) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['location'],
+        message: 'Use either locationId or location, not both',
       });
     }
   });
@@ -627,3 +699,332 @@ export const savedSearchResultsQuerySchema = z.object({
 });
 
 export type SavedSearchResultsQuery = z.infer<typeof savedSearchResultsQuerySchema>;
+
+/* -------------------------------------------------------------------------- */
+/*                                 Locations                                  */
+/* -------------------------------------------------------------------------- */
+
+export const locationTypeSchema = z.enum([
+  'COUNTRY',
+  'STATE',
+  'DISTRICT',
+  'CITY',
+  'MANDAL',
+  'LOCALITY',
+  'VILLAGE',
+  'NEIGHBORHOOD',
+]);
+
+export const locationSlugSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .min(2, 'Slug is too short')
+  .max(180, 'Slug is too long')
+  .regex(SLUG_PATTERN, 'Use lowercase letters, numbers and single hyphens only');
+
+export const locationListQuerySchema = z
+  .object({
+    type: locationTypeSchema.optional(),
+    parentId: uuidSchema.optional(),
+    /** Parent location slug. */
+    parent: querySlug(180).optional(),
+    featured: booleanQuery.optional(),
+    q: queryText(120),
+    page: z.coerce.number().int().min(1).default(1),
+    limit: z.coerce.number().int().min(1).max(100).default(50),
+  })
+  .strict()
+  .superRefine((value, ctx) => {
+    if (value.parentId && value.parent) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['parent'],
+        message: 'Use either parentId or parent, not both',
+      });
+    }
+  });
+
+export type LocationListQuery = z.infer<typeof locationListQuerySchema>;
+
+export const locationLimitQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(24).default(8),
+});
+
+export type LocationLimitQuery = z.infer<typeof locationLimitQuerySchema>;
+
+const locationFields = {
+  name: z.string().trim().min(2, 'Name must contain at least 2 characters').max(160, 'Name is too long'),
+  slug: locationSlugSchema.optional(),
+  type: locationTypeSchema,
+  parentId: optionalNullable(uuidSchema),
+  description: optionalNullable(z.string().trim().max(10_000, 'Description is too long')),
+  featuredImageUrl: optionalNullable(
+    z.string().trim().url('Enter a valid URL').max(1000, 'URL is too long'),
+  ),
+  latitude: latitudeSchema.optional(),
+  longitude: longitudeSchema.optional(),
+  isFeatured: z.boolean().optional(),
+  isActive: z.boolean().optional(),
+  seoTitle: optionalNullable(z.string().trim().max(200, 'SEO title is too long')),
+  seoDescription: optionalNullable(z.string().trim().max(500, 'SEO description is too long')),
+};
+
+export const createLocationSchema = z
+  .object(locationFields)
+  .refine(
+    (value) => (value.latitude === undefined) === (value.longitude === undefined),
+    { path: ['longitude'], message: 'Provide both latitude and longitude' },
+  );
+
+export type CreateLocationInput = z.infer<typeof createLocationSchema>;
+
+export const updateLocationSchema = z
+  .object({
+    name: locationFields.name.optional(),
+    slug: locationSlugSchema.optional(),
+    type: locationTypeSchema.optional(),
+    parentId: optionalNullable(uuidSchema),
+    description: optionalNullable(z.string().trim().max(10_000, 'Description is too long')),
+    featuredImageUrl: optionalNullable(
+      z.string().trim().url('Enter a valid URL').max(1000, 'URL is too long'),
+    ),
+    latitude: optionalNullable(latitudeSchema),
+    longitude: optionalNullable(longitudeSchema),
+    isFeatured: z.boolean().optional(),
+    isActive: z.boolean().optional(),
+    seoTitle: optionalNullable(z.string().trim().max(200, 'SEO title is too long')),
+    seoDescription: optionalNullable(z.string().trim().max(500, 'SEO description is too long')),
+  })
+  .refine((value) => Object.keys(value).length > 0, {
+    message: 'Provide at least one location field to update',
+  })
+  .superRefine((value, ctx) => {
+    const hasLatitude = value.latitude !== undefined;
+    const hasLongitude = value.longitude !== undefined;
+
+    if (hasLatitude !== hasLongitude) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['longitude'],
+        message: 'Provide both latitude and longitude',
+      });
+      return;
+    }
+
+    if (hasLatitude && hasLongitude && (value.latitude === null) !== (value.longitude === null)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['longitude'],
+        message: 'Set both latitude and longitude to null to clear them',
+      });
+    }
+  });
+
+export type UpdateLocationInput = z.infer<typeof updateLocationSchema>;
+
+/* -------------------------------------------------------------------------- */
+/*                                Developers                                  */
+/* -------------------------------------------------------------------------- */
+
+export const developerSlugSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .min(2, 'Slug is too short')
+  .max(200, 'Slug is too long')
+  .regex(SLUG_PATTERN, 'Use lowercase letters, numbers and single hyphens only');
+
+export const developerListQuerySchema = z.object({
+  q: queryText(120),
+  featured: booleanQuery.optional(),
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(48).default(12),
+});
+
+export type DeveloperListQuery = z.infer<typeof developerListQuerySchema>;
+
+const developerFields = {
+  name: z.string().trim().min(2, 'Name must contain at least 2 characters').max(180, 'Name is too long'),
+  slug: developerSlugSchema.optional(),
+  description: optionalNullable(z.string().trim().max(10_000, 'Description is too long')),
+  logoUrl: optionalNullable(z.string().trim().url('Enter a valid URL').max(1000, 'URL is too long')),
+  coverImageUrl: optionalNullable(
+    z.string().trim().url('Enter a valid URL').max(1000, 'URL is too long'),
+  ),
+  websiteUrl: optionalNullable(
+    z.string().trim().url('Enter a valid URL').max(500, 'URL is too long'),
+  ),
+  email: optionalNullable(emailSchema),
+  phone: optionalNullable(indianMobileSchema),
+  foundedYear: optionalNullable(
+    z.coerce.number().int('Founded year must be a whole number').min(1800, 'Enter a valid founded year').max(2100, 'Enter a valid founded year'),
+  ),
+  headquarters: optionalNullable(z.string().trim().max(200, 'Headquarters is too long')),
+  isFeatured: z.boolean().optional(),
+  isActive: z.boolean().optional(),
+  seoTitle: optionalNullable(z.string().trim().max(200, 'SEO title is too long')),
+  seoDescription: optionalNullable(z.string().trim().max(500, 'SEO description is too long')),
+};
+
+export const createDeveloperSchema = z.object(developerFields);
+
+export type CreateDeveloperInput = z.infer<typeof createDeveloperSchema>;
+
+export const updateDeveloperSchema = z
+  .object({
+    name: developerFields.name.optional(),
+    slug: developerSlugSchema.optional(),
+    description: optionalNullable(z.string().trim().max(10_000, 'Description is too long')),
+    logoUrl: optionalNullable(z.string().trim().url('Enter a valid URL').max(1000, 'URL is too long')),
+    coverImageUrl: optionalNullable(
+      z.string().trim().url('Enter a valid URL').max(1000, 'URL is too long'),
+    ),
+    websiteUrl: optionalNullable(
+      z.string().trim().url('Enter a valid URL').max(500, 'URL is too long'),
+    ),
+    email: optionalNullable(emailSchema),
+    phone: optionalNullable(indianMobileSchema),
+    foundedYear: optionalNullable(
+      z.coerce.number().int('Founded year must be a whole number').min(1800, 'Enter a valid founded year').max(2100, 'Enter a valid founded year'),
+    ),
+    headquarters: optionalNullable(z.string().trim().max(200, 'Headquarters is too long')),
+    isFeatured: z.boolean().optional(),
+    isActive: z.boolean().optional(),
+    seoTitle: optionalNullable(z.string().trim().max(200, 'SEO title is too long')),
+    seoDescription: optionalNullable(z.string().trim().max(500, 'SEO description is too long')),
+  })
+  .refine((value) => Object.keys(value).length > 0, {
+    message: 'Provide at least one developer field to update',
+  });
+
+export type UpdateDeveloperInput = z.infer<typeof updateDeveloperSchema>;
+
+/* -------------------------------------------------------------------------- */
+/*                          Search and autocomplete                           */
+/* -------------------------------------------------------------------------- */
+
+export const searchAutocompleteQuerySchema = z.object({
+  q: z
+    .string()
+    .trim()
+    .min(2, 'Enter at least 2 characters to search')
+    .max(120, 'Search text is too long'),
+  limit: z.coerce.number().int().min(1).max(10).default(5),
+});
+
+export type SearchAutocompleteQuery = z.infer<typeof searchAutocompleteQuerySchema>;
+
+/**
+ * Shareable property search parameters. The same parameter names work on
+ * `GET /api/v1/properties` and can be stored as a saved search.
+ */
+export const propertySearchParamsSchema = z
+  .object({
+    q: z.string().trim().min(1, 'Search text cannot be empty').max(120, 'Search text is too long').optional(),
+    category: propertyCategorySchema.optional(),
+    listingType: listingTypeSchema.optional(),
+    propertyTypeId: uuidSchema.optional(),
+    type: querySlug(140).optional(),
+    locationId: uuidSchema.optional(),
+    location: querySlug(180).optional(),
+    developer: querySlug(200).optional(),
+    amenities: slugListSchema.optional(),
+    minPrice: z.number().min(0, 'Minimum price cannot be negative').optional(),
+    maxPrice: z.number().min(0, 'Maximum price cannot be negative').optional(),
+    minArea: z.number().min(0, 'Minimum area cannot be negative').optional(),
+    maxArea: z.number().min(0, 'Maximum area cannot be negative').optional(),
+    facing: facingSchema.optional(),
+    approvalType: approvalTypeSchema.optional(),
+    featured: z.boolean().optional(),
+    sort: propertySortSchema.optional(),
+    page: z.number().int().min(1).optional(),
+    limit: z.number().int().min(1).max(48).optional(),
+  })
+  .strict()
+  .superRefine((value, ctx) => {
+    if (value.minPrice !== undefined && value.maxPrice !== undefined && value.minPrice > value.maxPrice) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['maxPrice'],
+        message: 'maxPrice must be greater than or equal to minPrice',
+      });
+    }
+    if (value.minArea !== undefined && value.maxArea !== undefined && value.minArea > value.maxArea) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['maxArea'],
+        message: 'maxArea must be greater than or equal to minArea',
+      });
+    }
+    if (value.propertyTypeId && value.type) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['type'],
+        message: 'Use either propertyTypeId or type, not both',
+      });
+    }
+    if (value.locationId && value.location) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['location'],
+        message: 'Use either locationId or location, not both',
+      });
+    }
+  });
+
+export type PropertySearchParams = z.infer<typeof propertySearchParamsSchema>;
+
+const SEARCH_PARAM_ORDER = [
+  'q',
+  'category',
+  'listingType',
+  'type',
+  'propertyTypeId',
+  'location',
+  'locationId',
+  'developer',
+  'amenities',
+  'minPrice',
+  'maxPrice',
+  'minArea',
+  'maxArea',
+  'facing',
+  'approvalType',
+  'featured',
+  'sort',
+  'page',
+  'limit',
+] as const;
+
+/**
+ * Builds a stable query string for a shareable property search URL. Defaults
+ * (sort=newest, page=1, limit=12) are left out so equal searches have one URL.
+ */
+export function serializePropertySearchQuery(input: PropertySearchParams): string {
+  const value = propertySearchParamsSchema.parse(input);
+  const parts: string[] = [];
+
+  const add = (key: string, raw: string | number | boolean | undefined): void => {
+    if (raw === undefined || raw === '') return;
+    parts.push(`${key}=${encodeURIComponent(String(raw))}`);
+  };
+
+  for (const key of SEARCH_PARAM_ORDER) {
+    if (key === 'amenities') {
+      const amenities = value.amenities ?? [];
+      if (amenities.length > 0) {
+        parts.push(`amenities=${amenities.map((slug) => encodeURIComponent(slug)).join(',')}`);
+      }
+      continue;
+    }
+
+    if (key === 'sort' && (value.sort === undefined || value.sort === 'newest')) continue;
+    if (key === 'page' && (value.page === undefined || value.page === 1)) continue;
+    if (key === 'limit' && (value.limit === undefined || value.limit === 12)) continue;
+
+    add(key, value[key]);
+  }
+
+  return parts.join('&');
+}

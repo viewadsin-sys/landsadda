@@ -128,11 +128,12 @@ function createFakePrisma() {
     findMany: vi.fn(),
     update: vi.fn(),
     updateMany: vi.fn(),
+    aggregate: vi.fn(),
   };
-  const propertyType = { findFirst: vi.fn() };
-  const location = { findFirst: vi.fn() };
+  const propertyType = { findFirst: vi.fn(), findMany: vi.fn() };
+  const location = { findFirst: vi.fn(), findMany: vi.fn() };
   const developer = { findFirst: vi.fn() };
-  const amenity = { count: vi.fn() };
+  const amenity = { count: vi.fn(), findMany: vi.fn() };
   const user = { findUnique: vi.fn() };
   const auditLog = { create: vi.fn() };
 
@@ -455,6 +456,8 @@ describe('Prisma property repository: reads and lists', () => {
         { address: { contains: 'shadnagar' } },
         { description: { contains: 'shadnagar' } },
         { location: { name: { contains: 'shadnagar' } } },
+        { developer: { name: { contains: 'shadnagar' } } },
+        { propertyType: { name: { contains: 'shadnagar' } } },
       ],
     });
     expect(findArgs.orderBy).toEqual([{ price: 'asc' }, { createdAt: 'desc' }]);
@@ -492,10 +495,53 @@ describe('Prisma property repository: reads and lists', () => {
     expect(result.items).toEqual([]);
   });
 
+  it('builds subtree location, developer, amenity and multi-word search filters', async () => {
+    const repository = createPrismaPropertyRepository(fake.client);
+    fake.raw.property.count.mockResolvedValueOnce(0);
+    fake.raw.property.findMany.mockResolvedValueOnce([]);
+
+    await repository.listProperties({
+      q: 'gated shadnagar',
+      locationIds: [LOCATION_ID, '22222222-2222-4222-8222-222222222222'],
+      developerId: DEVELOPER_ID,
+      amenityIds: [AMENITY_ID, NULL_AMENITY_ID],
+      status: 'PUBLISHED',
+      sort: 'oldest',
+      page: 1,
+      limit: 12,
+    });
+
+    const countArgs = fake.raw.property.count.mock.calls[0]?.[0] as { where: Record<string, unknown> };
+    const findArgs = fake.raw.property.findMany.mock.calls[0]?.[0] as { orderBy: unknown };
+    const term = (word: string) => [
+      { title: { contains: word } },
+      { address: { contains: word } },
+      { description: { contains: word } },
+      { location: { name: { contains: word } } },
+      { developer: { name: { contains: word } } },
+      { propertyType: { name: { contains: word } } },
+    ];
+
+    expect(countArgs.where.locationId).toEqual({
+      in: [LOCATION_ID, '22222222-2222-4222-8222-222222222222'],
+    });
+    expect(countArgs.where.developerId).toBe(DEVELOPER_ID);
+    expect(countArgs.where.AND).toEqual([
+      { OR: term('gated') },
+      { OR: term('shadnagar') },
+      { amenities: { some: { amenityId: AMENITY_ID } } },
+      { amenities: { some: { amenityId: NULL_AMENITY_ID } } },
+    ]);
+    expect(findArgs.orderBy).toEqual([{ createdAt: 'asc' }, { createdAt: 'desc' }]);
+  });
+
   it.each([
+    ['oldest', { createdAt: 'asc' }],
     ['price_desc', { price: 'desc' }],
     ['area_asc', { area: 'asc' }],
     ['area_desc', { area: 'desc' }],
+    ['price_per_sq_yard_asc', { pricePerSqYard: 'asc' }],
+    ['price_per_sq_yard_desc', { pricePerSqYard: 'desc' }],
   ] as const)('maps sort %s to the right orderBy', async (sort, expected) => {
     const repository = createPrismaPropertyRepository(fake.client);
     fake.raw.property.count.mockResolvedValueOnce(0);
@@ -505,6 +551,158 @@ describe('Prisma property repository: reads and lists', () => {
 
     const findArgs = fake.raw.property.findMany.mock.calls[0]?.[0] as { orderBy: unknown };
     expect(findArgs.orderBy).toEqual([expected, { createdAt: 'desc' }]);
+  });
+
+  it('resolves type, location subtree, developer and amenity slugs', async () => {
+    const repository = createPrismaPropertyRepository(fake.client);
+    const raw = fake.raw as unknown as {
+      propertyType: { findFirst: ReturnType<typeof vi.fn>; findMany: ReturnType<typeof vi.fn> };
+      location: { findFirst: ReturnType<typeof vi.fn>; findMany: ReturnType<typeof vi.fn> };
+      developer: { findFirst: ReturnType<typeof vi.fn> };
+      amenity: { findMany: ReturnType<typeof vi.fn> };
+    };
+
+    raw.propertyType.findFirst.mockResolvedValueOnce({
+      id: TYPE_ID,
+      name: 'Open Plots',
+      slug: 'open-plots',
+      category: 'OPEN_PLOTS',
+      isActive: true,
+    });
+    expect(await repository.findPropertyTypeBySlug('open-plots')).toMatchObject({
+      id: TYPE_ID,
+      category: 'OPEN_PLOTS',
+    });
+    expect(raw.propertyType.findFirst).toHaveBeenLastCalledWith({
+      where: { slug: 'open-plots', isActive: true },
+    });
+
+    raw.propertyType.findFirst.mockResolvedValueOnce(null);
+    expect(await repository.findPropertyTypeBySlug('castles')).toBeNull();
+
+    raw.location.findFirst.mockResolvedValueOnce({ id: 'loc-root' });
+    raw.location.findMany.mockResolvedValueOnce([
+      { id: 'loc-root', parentId: null },
+      { id: 'loc-child', parentId: 'loc-root' },
+      { id: 'loc-grandchild', parentId: 'loc-child' },
+      { id: 'loc-other', parentId: 'elsewhere' },
+    ]);
+    expect(await repository.findLocationIdsBySlug('shadnagar')).toEqual([
+      'loc-root',
+      'loc-child',
+      'loc-grandchild',
+    ]);
+    expect(raw.location.findFirst).toHaveBeenLastCalledWith({
+      where: { slug: 'shadnagar', isActive: true, deletedAt: null },
+      select: { id: true },
+    });
+    expect(raw.location.findMany).toHaveBeenLastCalledWith({
+      where: { isActive: true, deletedAt: null },
+      select: { id: true, parentId: true },
+    });
+
+    raw.location.findFirst.mockResolvedValueOnce(null);
+    expect(await repository.findLocationIdsBySlug('atlantis')).toBeNull();
+
+    raw.developer.findFirst.mockResolvedValueOnce({ id: DEVELOPER_ID });
+    expect(await repository.findDeveloperIdBySlug('sunrise-developers')).toBe(DEVELOPER_ID);
+    expect(raw.developer.findFirst).toHaveBeenLastCalledWith({
+      where: { slug: 'sunrise-developers', isActive: true, deletedAt: null },
+      select: { id: true },
+    });
+    raw.developer.findFirst.mockResolvedValueOnce(null);
+    expect(await repository.findDeveloperIdBySlug('nobody')).toBeNull();
+
+    raw.amenity.findMany.mockResolvedValueOnce([{ id: AMENITY_ID }]);
+    expect(await repository.findAmenityIdsBySlugs(['gated-community', 'gated-community'])).toEqual([
+      AMENITY_ID,
+    ]);
+    expect(raw.amenity.findMany).toHaveBeenLastCalledWith({
+      where: { slug: { in: ['gated-community'] }, isActive: true },
+      select: { id: true },
+    });
+
+    raw.amenity.findMany.mockResolvedValueOnce([{ id: AMENITY_ID }]);
+    expect(await repository.findAmenityIdsBySlugs(['gated-community', 'unknown'])).toBeNull();
+
+    const amenityCalls = raw.amenity.findMany.mock.calls.length;
+    expect(await repository.findAmenityIdsBySlugs([])).toEqual([]);
+    expect(raw.amenity.findMany.mock.calls.length).toBe(amenityCalls);
+  });
+
+  it('lists filter metadata and published price and area ranges', async () => {
+    const repository = createPrismaPropertyRepository(fake.client);
+    const raw = fake.raw as unknown as {
+      propertyType: { findMany: ReturnType<typeof vi.fn> };
+      amenity: { findMany: ReturnType<typeof vi.fn> };
+      property: { aggregate: ReturnType<typeof vi.fn> };
+    };
+
+    raw.propertyType.findMany.mockResolvedValueOnce([
+      {
+        id: TYPE_ID,
+        name: 'Open Plots',
+        slug: 'open-plots',
+        category: 'OPEN_PLOTS',
+        isActive: true,
+      },
+    ]);
+    expect(await repository.listPropertyTypes()).toEqual([
+      {
+        id: TYPE_ID,
+        name: 'Open Plots',
+        slug: 'open-plots',
+        category: 'OPEN_PLOTS',
+        isActive: true,
+      },
+    ]);
+    expect(raw.propertyType.findMany).toHaveBeenLastCalledWith({
+      where: { isActive: true },
+      orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
+    });
+
+    raw.amenity.findMany.mockResolvedValueOnce([
+      {
+        id: AMENITY_ID,
+        name: 'Gated Community',
+        slug: 'gated-community',
+        icon: 'shield-check',
+        category: 'Security',
+        isActive: true,
+      },
+    ]);
+    expect(await repository.listAmenities()).toEqual([
+      {
+        id: AMENITY_ID,
+        name: 'Gated Community',
+        slug: 'gated-community',
+        icon: 'shield-check',
+        category: 'Security',
+        isActive: true,
+      },
+    ]);
+
+    raw.property.aggregate.mockResolvedValueOnce({
+      _min: { price: new Prisma.Decimal('3000000.00'), area: new Prisma.Decimal('300.00') },
+      _max: { price: new Prisma.Decimal('9500000.00'), area: new Prisma.Decimal('1200.00') },
+    });
+    expect(await repository.getPublishedRanges()).toEqual({
+      minPrice: 3000000,
+      maxPrice: 9500000,
+      minArea: 300,
+      maxArea: 1200,
+    });
+    expect(raw.property.aggregate).toHaveBeenLastCalledWith({
+      where: { deletedAt: null, status: 'PUBLISHED' },
+      _min: { price: true, area: true },
+      _max: { price: true, area: true },
+    });
+
+    raw.property.aggregate.mockResolvedValueOnce({
+      _min: { price: null, area: null },
+      _max: { price: null, area: null },
+    });
+    expect(await repository.getPublishedRanges()).toBeNull();
   });
 });
 

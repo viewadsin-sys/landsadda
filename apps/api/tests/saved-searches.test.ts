@@ -485,6 +485,55 @@ describe('Saved searches', () => {
     expect(afterArchive.body.meta.pagination.total).toBe(0);
   });
 
+  it('stores and runs slug-based filters in saved searches', async () => {
+    const plot = await createProperty(harness, admin.token, {
+      title: 'Open Plot in Shadnagar',
+    });
+    const apartment = await createProperty(harness, admin.token, {
+      title: 'Apartment in Shadnagar',
+      category: 'apartments',
+    });
+    await publish(harness, admin.token, plot);
+    await publish(harness, admin.token, apartment);
+
+    const saved = await createSavedSearch(harness, user.token, {
+      name: 'Shadnagar apartments',
+      filters: { location: 'shadnagar', type: 'apartments', sort: 'oldest' },
+    });
+    expect(saved.status).toBe(201);
+    expect(saved.body.data.filters).toEqual({
+      location: 'shadnagar',
+      type: 'apartments',
+      sort: 'oldest',
+    });
+
+    const results = await request(harness.app)
+      .get(`/api/v1/users/me/saved-searches/${saved.body.data.id as string}/results`)
+      .set(bearer(user.token));
+    expect(results.status).toBe(200);
+    expect(results.body.data).toHaveLength(1);
+    expect(results.body.data[0].id).toBe(apartment);
+
+    const unknownLocation = await createSavedSearch(harness, user.token, {
+      name: 'Atlantis plots',
+      filters: { location: 'atlantis' },
+    });
+    const emptyResults = await request(harness.app)
+      .get(
+        `/api/v1/users/me/saved-searches/${unknownLocation.body.data.id as string}/results`,
+      )
+      .set(bearer(user.token));
+    expect(emptyResults.status).toBe(200);
+    expect(emptyResults.body.data).toEqual([]);
+
+    const badSlug = await createSavedSearch(harness, user.token, {
+      name: 'Bad slug search',
+      filters: { type: 'Not A Slug' },
+    });
+    expect(badSlug.status).toBe(422);
+    expect(badSlug.body.error.code).toBe('VALIDATION_ERROR');
+  });
+
   it('limits each user to 50 saved searches', async () => {
     for (let index = 0; index < 50; index += 1) {
       harness.clock.now = new Date(harness.clock.now.getTime() + 1000);

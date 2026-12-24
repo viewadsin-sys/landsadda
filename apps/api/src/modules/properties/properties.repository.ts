@@ -1,4 +1,5 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
+import type { PropertySortValue } from '@landsadda/shared-types';
 import { AppError } from '../../utils/app-error';
 import type {
   AssignableUser,
@@ -87,6 +88,38 @@ export function toPropertyRecord(property: PropertyWithRelations): PropertyRecor
       icon: item.amenity.icon,
     })),
   };
+}
+
+function searchConditions(term: string): Prisma.PropertyWhereInput[] {
+  return [
+    { title: { contains: term } },
+    { address: { contains: term } },
+    { description: { contains: term } },
+    { location: { name: { contains: term } } },
+    { developer: { name: { contains: term } } },
+    { propertyType: { name: { contains: term } } },
+  ];
+}
+
+function orderByFor(sort: PropertySortValue): Prisma.PropertyOrderByWithRelationInput {
+  switch (sort) {
+    case 'oldest':
+      return { createdAt: 'asc' };
+    case 'price_asc':
+      return { price: 'asc' };
+    case 'price_desc':
+      return { price: 'desc' };
+    case 'area_asc':
+      return { area: 'asc' };
+    case 'area_desc':
+      return { area: 'desc' };
+    case 'price_per_sq_yard_asc':
+      return { pricePerSqYard: 'asc' };
+    case 'price_per_sq_yard_desc':
+      return { pricePerSqYard: 'desc' };
+    default:
+      return { createdAt: 'desc' };
+  }
 }
 
 /** Prisma-backed property repository. MySQL does not support `mode: 'insensitive'`. */
@@ -207,7 +240,14 @@ export function createPrismaPropertyRepository(prisma: PrismaClient): PropertyRe
       if (filters.category) where.category = filters.category;
       if (filters.listingType) where.listingType = filters.listingType;
       if (filters.propertyTypeId) where.propertyTypeId = filters.propertyTypeId;
-      if (filters.locationId) where.locationId = filters.locationId;
+
+      if (filters.locationIds && filters.locationIds.length > 0) {
+        where.locationId = { in: filters.locationIds };
+      } else if (filters.locationId) {
+        where.locationId = filters.locationId;
+      }
+
+      if (filters.developerId) where.developerId = filters.developerId;
       if (filters.facing) where.facing = filters.facing;
       if (filters.approvalType) where.approvalType = filters.approvalType;
       if (filters.featured !== undefined) where.isFeatured = filters.featured;
@@ -226,25 +266,28 @@ export function createPrismaPropertyRepository(prisma: PrismaClient): PropertyRe
         };
       }
 
+      const and: Prisma.PropertyWhereInput[] = [];
+
       if (filters.q) {
-        where.OR = [
-          { title: { contains: filters.q } },
-          { address: { contains: filters.q } },
-          { description: { contains: filters.q } },
-          { location: { name: { contains: filters.q } } },
-        ];
+        // Every word must match at least one searchable field.
+        const terms = filters.q.trim().split(/\s+/).filter(Boolean);
+
+        if (terms.length === 1) {
+          where.OR = searchConditions(terms[0]!);
+        } else if (terms.length > 1) {
+          and.push(...terms.map((term) => ({ OR: searchConditions(term) })));
+        }
       }
 
-      const orderBy: Prisma.PropertyOrderByWithRelationInput =
-        filters.sort === 'price_asc'
-          ? { price: 'asc' }
-          : filters.sort === 'price_desc'
-            ? { price: 'desc' }
-            : filters.sort === 'area_asc'
-              ? { area: 'asc' }
-              : filters.sort === 'area_desc'
-                ? { area: 'desc' }
-                : { createdAt: 'desc' };
+      if (filters.amenityIds && filters.amenityIds.length > 0) {
+        for (const amenityId of filters.amenityIds) {
+          and.push({ amenities: { some: { amenityId } } });
+        }
+      }
+
+      if (and.length > 0) where.AND = and;
+
+      const orderBy = orderByFor(filters.sort);
 
       const [total, properties] = await prisma.$transaction([
         prisma.property.count({ where }),
@@ -417,6 +460,130 @@ export function createPrismaPropertyRepository(prisma: PrismaClient): PropertyRe
         status: user.status,
         deletedAt: user.deletedAt,
         roles: user.roles.map((assignment) => assignment.role.slug),
+      };
+    },
+
+    async findPropertyTypeBySlug(slug) {
+      const type = await prisma.propertyType.findFirst({
+        where: { slug, isActive: true },
+      });
+
+      return type
+        ? {
+            id: type.id,
+            name: type.name,
+            slug: type.slug,
+            category: type.category,
+            isActive: type.isActive,
+          }
+        : null;
+    },
+
+    async findLocationIdsBySlug(slug) {
+      const root = await prisma.location.findFirst({
+        where: { slug, isActive: true, deletedAt: null },
+        select: { id: true },
+      });
+
+      if (!root) return null;
+
+      const all = await prisma.location.findMany({
+        where: { isActive: true, deletedAt: null },
+        select: { id: true, parentId: true },
+      });
+      const ids = [root.id];
+      const queue = [root.id];
+
+      while (queue.length > 0) {
+        const current = queue.shift()!;
+
+        for (const location of all) {
+          if (location.parentId === current && !ids.includes(location.id)) {
+            ids.push(location.id);
+            queue.push(location.id);
+          }
+        }
+      }
+
+      return ids;
+    },
+
+    async findDeveloperIdBySlug(slug) {
+      const developer = await prisma.developer.findFirst({
+        where: { slug, isActive: true, deletedAt: null },
+        select: { id: true },
+      });
+
+      return developer?.id ?? null;
+    },
+
+    async findAmenityIdsBySlugs(slugs) {
+      const unique = [...new Set(slugs)];
+
+      if (unique.length === 0) return [];
+
+      const amenities = await prisma.amenity.findMany({
+        where: { slug: { in: unique }, isActive: true },
+        select: { id: true },
+      });
+
+      if (amenities.length !== unique.length) return null;
+
+      return amenities.map((amenity) => amenity.id);
+    },
+
+    async listPropertyTypes() {
+      const types = await prisma.propertyType.findMany({
+        where: { isActive: true },
+        orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
+      });
+
+      return types.map((type) => ({
+        id: type.id,
+        name: type.name,
+        slug: type.slug,
+        category: type.category,
+        isActive: type.isActive,
+      }));
+    },
+
+    async listAmenities() {
+      const amenities = await prisma.amenity.findMany({
+        where: { isActive: true },
+        orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
+      });
+
+      return amenities.map((amenity) => ({
+        id: amenity.id,
+        name: amenity.name,
+        slug: amenity.slug,
+        icon: amenity.icon,
+        category: amenity.category,
+        isActive: amenity.isActive,
+      }));
+    },
+
+    async getPublishedRanges() {
+      const range = await prisma.property.aggregate({
+        where: { deletedAt: null, status: 'PUBLISHED' },
+        _min: { price: true, area: true },
+        _max: { price: true, area: true },
+      });
+
+      if (
+        range._min.price === null ||
+        range._max.price === null ||
+        range._min.area === null ||
+        range._max.area === null
+      ) {
+        return null;
+      }
+
+      return {
+        minPrice: Number(range._min.price),
+        maxPrice: Number(range._max.price),
+        minArea: Number(range._min.area),
+        maxArea: Number(range._max.area),
       };
     },
 
