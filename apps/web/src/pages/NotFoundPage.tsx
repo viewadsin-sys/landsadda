@@ -1,59 +1,55 @@
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft, Compass } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import { Logo } from '../components/brand/Logo';
+import { Seo } from '../components/seo/Seo';
+import { metaDescription } from '../lib/format';
+import { buttonGold, buttonSecondary } from '../lib/styles';
 
-export function NotFoundPage() {
+const DEFAULT_TITLE = 'This page is not on the map';
+const DEFAULT_MESSAGE =
+  'The address may have changed, or the page does not exist. Return to the home page or continue browsing properties.';
+
+export function NotFoundPage({
+  title = DEFAULT_TITLE,
+  message = DEFAULT_MESSAGE,
+}: {
+  title?: string;
+  message?: string;
+}) {
+  const isGeneric = title === DEFAULT_TITLE;
+
   return (
-    <div className="flex min-h-screen flex-col bg-navy text-white">
-      <header className="border-b border-white/10">
-        <div className="mx-auto flex h-20 max-w-7xl items-center px-5 sm:px-8 lg:px-10">
-          <Link
-            to="/"
-            aria-label="LANDSADDA home"
-            className="rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold-light focus-visible:ring-offset-4 focus-visible:ring-offset-navy"
-          >
-            <Logo />
-          </Link>
+    <>
+      <Seo
+        meta={{
+          title: isGeneric ? 'Page not found | LANDSADDA' : `${title} | LANDSADDA`,
+          description: metaDescription(message),
+          path: '/404',
+          robots: 'noindex,follow',
+          noCanonical: true,
+          status: 404,
+        }}
+      />
+      <section className="hero-grid relative overflow-hidden bg-navy text-white">
+        <div className="pointer-events-none absolute -right-24 -top-24 h-80 w-80 rounded-full bg-gold/10 blur-3xl" aria-hidden="true" />
+        <div className="relative mx-auto flex max-w-3xl flex-col items-center px-5 py-20 text-center sm:px-8 sm:py-24">
+          <p className="text-xs font-semibold uppercase tracking-[0.24em] text-gold-light">Error 404</p>
+          <h1 className="mt-4 text-3xl font-semibold tracking-tight sm:text-5xl">{title}</h1>
+          <p className="mx-auto mt-4 max-w-xl text-sm leading-relaxed text-white/65 sm:text-base">{message}</p>
+          <div className="mt-8 flex flex-col gap-3 sm:flex-row">
+            <Link to="/" className={buttonGold}>
+              <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+              Back to home
+            </Link>
+            <Link
+              to="/properties"
+              className={buttonSecondary + ' border-white/20 bg-transparent text-white hover:border-white/40 hover:bg-white/5'}
+            >
+              <Compass className="h-4 w-4" aria-hidden="true" />
+              Browse properties
+            </Link>
+          </div>
         </div>
-      </header>
-
-      <main className="relative flex flex-1 items-center overflow-hidden">
-        <div
-          className="hero-grid pointer-events-none absolute inset-0 opacity-60"
-          aria-hidden="true"
-        />
-        <div
-          className="pointer-events-none absolute left-1/2 top-1/2 h-[30rem] w-[30rem] -translate-x-1/2 -translate-y-1/2 rounded-full bg-gold/10 blur-3xl"
-          aria-hidden="true"
-        />
-
-        <div className="relative mx-auto w-full max-w-2xl px-5 py-20 text-center sm:px-8">
-          <p className="text-xs font-semibold uppercase tracking-[0.24em] text-gold-light">
-            Error 404
-          </p>
-          <h1 className="mt-5 text-4xl font-semibold tracking-[-0.03em] text-white sm:text-5xl">
-            This page is not on the map.
-          </h1>
-          <p className="mx-auto mt-4 max-w-lg text-base leading-relaxed text-white/65">
-            The address may have changed, or the page has not been built yet. Return to
-            the LANDSADDA home page to continue.
-          </p>
-          <Link
-            to="/"
-            className="group mt-8 inline-flex items-center justify-center gap-2 rounded-full bg-gold px-6 py-3.5 text-sm font-semibold text-navy transition-colors duration-200 hover:bg-gold-light focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-navy"
-          >
-            <ArrowLeft
-              className="h-4 w-4 transition-transform duration-200 group-hover:-translate-x-0.5"
-              aria-hidden="true"
-            />
-            Back to home
-          </Link>
-        </div>
-      </main>
-
-      <footer className="border-t border-white/10 py-6 text-center text-xs text-white/40">
-        © {new Date().getFullYear()} LANDSADDA · Find. Compare. Invest.
-      </footer>
-    </div>
+      </section>
+    </>
   );
 }

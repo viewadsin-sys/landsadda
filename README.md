@@ -2,22 +2,22 @@
 
 **Find. Compare. Invest.**
 
-LANDSADDA is a premium real estate discovery platform for Hyderabad and Telangana. This repository is a pnpm monorepo and currently contains **Sprint 1: Project Foundation and Configuration**, **Sprint 2: Authentication and User Management**, **Sprint 3: Property Management** (CRUD, approval workflow, public read API, Cloudinary media uploads, favorites and saved searches) **Sprint 4: Locations, Search and Filters** (hierarchical location CRUD and SEO pages, developer endpoints, advanced property search, autocomplete and shareable search URLs) and **Sprint 5: Enquiries and Lead Management** (public enquiry form with spam protection, lead assignment, follow-ups, status tracking, property view tracking and notifications).
+LANDSADDA is a premium real estate discovery platform for Hyderabad and Telangana. This repository is a pnpm monorepo and currently contains **Sprint 1: Project Foundation and Configuration**, **Sprint 2: Authentication and User Management**, **Sprint 3: Property Management** (CRUD, approval workflow, public read API, Cloudinary media uploads, favorites and saved searches), **Sprint 4: Locations, Search and Filters** (hierarchical location CRUD and SEO pages, developer endpoints, advanced property search, autocomplete and shareable search URLs), **Sprint 5: Enquiries and Lead Management** (public enquiry form with spam protection, lead assignment, follow-ups, status tracking, property view tracking and notifications) and **Sprint 6: Public React Frontend** (full homepage, property, location and developer pages, enquiry form, auth and account pages, blog, policies, SSR/prerendering, sitemap, robots and structured data).
 
-> Sprints 1–5 deliver a working base, secure identity, property management, locations, search, enquiries and lead APIs, not the full product. Dashboards, the full public website and WordPress integration are built in later sprints. See [Roadmap](#roadmap).
+> Sprints 1–6 deliver a working base, secure identity, property management, locations, search, enquiries, lead APIs and the public React website. The admin and agent dashboards, WordPress blog integration and production deployment work are built in later sprints. See [Roadmap](#roadmap) and [docs/frontend.md](docs/frontend.md).
 
 ---
 
 ## What Sprint 1 includes
 
 - **Monorepo:** pnpm workspaces with `apps/web`, `apps/api`, `apps/wordpress` (reserved) and shared packages `packages/shared-types` and `packages/validation`.
-- **Web:** React 19, TypeScript, Vite, Tailwind CSS v4, React Router, TanStack Query and React Hook Form. The foundation page uses the LANDSADDA palette and shows a live platform status card.
+- **Web:** React 19, TypeScript, Vite, Tailwind CSS v4, React Router, TanStack Query and React Hook Form. Sprint 6 turns the foundation app into the full public website with SSR and prerendering (see [Sprint 6 adds](#sprint-6-adds) and [docs/frontend.md](docs/frontend.md)).
 - **API:** Node.js, Express 5, TypeScript, versioned REST prefix (`/api/v1`), Zod-powered environment validation, structured logs, Helmet security headers, CORS allow-list, rate limiting, request ids and one error envelope.
 - **Database:** MySQL 8 with Prisma ORM 6. The initial schema defines 25 tables with enums, foreign keys, unique constraints, indexes, timestamps, soft deletion where useful, and `DECIMAL` for prices and area.
 - **Migration:** an initial SQL migration is committed and can be applied with `prisma migrate deploy`.
 - **Seed:** development-only reference data (roles, property types, locations, amenities, settings, home SEO) and an optional development super admin.
-- **Docker:** multi-stage Dockerfiles for the API and web app, and a `docker-compose.yml` with MySQL 8.4, Redis 7.4, the API and an Nginx web container that reverse-proxies `/api`.
-- **Health checks:** liveness and readiness endpoints, plus automated tests and live browser-to-API verification through the status card.
+- **Docker:** multi-stage Dockerfiles for the API and web app, and a `docker-compose.yml` with MySQL 8.4, Redis 7.4, the API and a web container. In Sprint 6 the web container runs the Node SSR server, which proxies `/api` to the API service.
+- **Health checks:** liveness and readiness endpoints, plus automated API tests and a web Docker health check on `/robots.txt`.
 - **Docs:** this README and [docs/api.md](docs/api.md).
 
 ### Sprint 2 adds
@@ -68,21 +68,34 @@ Not included in Sprint 3: property view tracking and the enquiry/recently-viewed
 - **Lead workflow:** `PATCH /admin/leads/:id/status` applies allowed status transitions (`NEW` → `CONTACTED`/`FOLLOW_UP`/`CLOSED`, etc.), copies the status to the enquiry, sets `convertedAt` and `closedAt`, adds a `STATUS_CHANGE` activity and writes `lead.status_changed`. Invalid steps return `409 INVALID_STATUS_TRANSITION`. `POST /admin/leads/:id/activities` adds follow-up notes, calls, emails, WhatsApp messages, meetings, site visits and follow-ups with optional due and completion times.
 - **Agent workspace:** `GET /agent/leads`, `GET /agent/leads/:id` and `POST /agent/leads/:id/activities` use `leads.read.assigned` and `leads.update.assigned`. Agents only see and update leads assigned to themselves; any other lead returns `404 LEAD_NOT_FOUND`.
 - **Notifications:** a new enquiry creates an `ENQUIRY_RECEIVED` notification for active users who can read leads (`leads.read` or `*`). Assignment creates an `ENQUIRY_ASSIGNED` notification for the agent. `GET /users/me/notifications`, `PATCH /users/me/notifications/:id/read` and `POST /users/me/notifications/read-all` read and update the signed-in user's inbox only.
-- **Tests and docs:** 11 HTTP tests with in-memory repositories and 8 Prisma repository tests with a mocked client cover enquiry creation, spam protection, duplicate windows, own/admin/agent lists, assignment, status transitions, activities, property views, recently viewed and notifications. The default suite is now 177 tests; the 2 live MySQL tests are skipped unless `MYSQL_TEST_DATABASE_URL` is set.
+- **Tests and docs:** 11 HTTP tests with in-memory repositories and 8 Prisma repository tests with a mocked client cover enquiry creation, spam protection, duplicate windows, own/admin/agent lists, assignment, status transitions, activities, property views, recently viewed and notifications. At the end of Sprint 5 the default API suite was 177 tests; the 2 live MySQL tests are skipped unless `MYSQL_TEST_DATABASE_URL` is set. Sprint 6 adds 32 web tests (209 tests in total across the workspace).
 - **No database changes:** the `enquiries`, `leads`, `enquiry_activities`, `property_views` and `notifications` tables and the lead permissions were already in the initial migration and seed.
 
 Not in Sprint 5: real-time push, email or SMS delivery for notifications (alerts are stored in the `notifications` table and read through the API), agent property and profile endpoints, and dashboard screens (Sprint 7).
 
-### Sprint 1 is not
+### Sprint 6 adds
 
-- A finished public website. The homepage is a branded foundation page; property pages, blog, login and other public routes arrive in Sprint 6 and 7.
-- An SSR/prerendered site yet. The web app is a Vite SPA now. The SSR/prerendering layer for SEO-friendly public pages is planned for Sprint 6, before launch.
-- Authentication, property CRUD, search, enquiries, admin/agent dashboards or WordPress integration.
-- Connected to Cloudinary in Sprint 1 (Cloudinary media uploads are added in Sprint 3; see above).
+- **Full public website:** responsive layout with header, mobile menu, footer, homepage hero search, categories, featured properties, featured locations, latest blog posts and call to action. All pages share the LANDSADDA navy and gold theme.
+- **Property pages:** `/properties` with URL-driven filters (keyword, category, listing type, location, price range, area range, facing, approval type, featured, sort), pagination and empty/error/loading states; `/properties/:slug` with image gallery, key facts, description, amenities, specifications, map link, developer link, view tracking and an enquiry form.
+- **Locations and developers:** `/locations` and `/locations/:slug` (search, parent/child links, published count, listed properties); `/developers` and `/developers/:slug` (search, profile, contact links, published properties).
+- **Enquiry form:** shared `createEnquirySchema` validation, signed-in prefill, hidden `website` honeypot, API error mapping and success feedback. Used on property detail and contact pages.
+- **Auth and account:** login, register, forgot password, reset password and email verification pages using shared Zod schemas and API error mapping; token store with automatic refresh retry; protected `/account` with profile update, own enquiries, favourites (remove), recently viewed and notifications (read, read all). Auth and account pages are `noindex`.
+- **Blog and policies:** `/blog` and `/blog/:slug` with four bundled editorial guides, plus `/privacy-policy`, `/terms-of-use` and `/disclaimer`. The blog uses built-in content in Sprint 6; WordPress feeds it in Sprint 7.
+- **SEO:** per-page title, description, robots, canonical, Open Graph and Twitter tags, plus JSON-LD for `Organization`, `WebSite` with `SearchAction`, `BreadcrumbList`, `RealEstateListing` with `Offer`, `Place`, developer `Organization`, `WebPage` and `BlogPosting`. 404 pages return HTTP `404`, `noindex,follow` and no canonical.
+- **SSR and prerendering:** `src/entry-server.tsx` prefetches route data, renders with React Router `StaticRouter`, collects page metadata and dehydrates the TanStack Query cache for hydration. `scripts/server.mjs` is the Node SSR server (HTML rendering, static assets, `/sitemap.xml`, `/robots.txt` and `/api/*` proxy with a JSON `502` envelope when the API is down). `scripts/prerender.mjs` writes static HTML for all static, blog, auth and API-listed detail routes plus `404.html`, `robots.txt` and `sitemap.xml` for static hosting. Next.js is not used.
+- **Sitemap and robots:** `/sitemap.xml` includes static pages, blog posts and published properties, active locations and active developers from the API (static fallback when the API is unreachable). `/robots.txt` allows `/`, blocks `/account` and `/api/` and points to the sitemap.
+- **Docker:** the web image now runs the Node SSR server on port 80 instead of Nginx; Compose sets `API_PROXY_TARGET=http://api:4000` and `SITE_URL` for the web service. `apps/web/nginx.conf` is removed.
+- **Tests and docs:** 32 web Vitest tests cover SEO/formatting, structured data, sitemap and robots, URL search helpers and full SSR renders against a mocked API (including `404`, offline API fallback, blog, policies, auth and account shell). See [docs/frontend.md](docs/frontend.md).
 
-### Rendering strategy for public pages (Sprint 6)
+Not in Sprint 6: WordPress blog integration (blog content is bundled editorial content until Sprint 7), admin and agent dashboards, a saved-search management screen, a comparison tool, and password-change UI on the account page (the API endpoint exists). No real email or SMS delivery is connected yet; development reset and verification flows show the returned `devCode`.
 
-The product keeps React and React Router and adds a Vite SSR/prerender layer. Public routes (home, properties, locations, developers, blog) will render on the server with per-page meta titles, canonical URLs, Open Graph tags and JSON-LD. Next.js is not used.
+### Scope note for earlier sprints
+
+The Sprint 1 foundation homepage and platform status card have been replaced by the full public website in Sprint 6. The health endpoints and `features/health` client code remain available for the future dashboards. Authentication, property CRUD, search, enquiries and media uploads are delivered as described above; admin/agent dashboards and WordPress integration are still to come.
+
+### Rendering strategy for public pages
+
+The product keeps React, React Router and TanStack Query and adds a Vite SSR/prerender layer. `pnpm --filter @landsadda/web build` builds the client bundle to `dist/client` and the SSR bundle to `dist/server`; `pnpm --filter @landsadda/web start` runs the Node SSR server. `pnpm --filter @landsadda/web prerender` writes static HTML, `robots.txt` and `sitemap.xml` for static hosting such as Freebuff Sites. Per-page meta, canonical URLs, Open Graph tags and JSON-LD are generated from the rendered page data.
 
 ---
 
@@ -117,20 +130,28 @@ The product keeps React and React Router and adds a Vite SSR/prerender layer. Pu
 │   │   └── package.json
 │   ├── web/
 │   │   ├── public/favicon.svg
+│   │   ├── scripts/             server.mjs (Node SSR server), prerender.mjs
 │   │   ├── src/
-│   │   │   ├── components/      brand/Logo, layout/SiteHeader, layout/SiteFooter
+│   │   │   ├── components/      auth, brand, cards, enquiry, layout, property,
+│   │   │   │                    search, seo, ui
 │   │   │   ├── config/env.ts
-│   │   │   ├── features/health/ api, hooks, PlatformStatus component
-│   │   │   ├── lib/api-client.ts
-│   │   │   ├── pages/           HomePage.tsx, NotFoundPage.tsx
-│   │   │   ├── App.tsx, main.tsx, index.css
-│   │   ├── Dockerfile, nginx.conf, vite.config.ts, index.html
+│   │   │   ├── features/        account, auth, blog, developers, enquiries,
+│   │   │   │                    health, locations, policies, properties, search
+│   │   │   ├── lib/             api-client, format, form-errors, query-client, seo,
+│   │   │   │                    sitemap, styles
+│   │   │   ├── pages/           home, properties, property detail, locations,
+│   │   │   │                    location detail, developers, developer detail, blog,
+│   │   │   │                    blog post, contact, policies, auth, account, 404
+│   │   │   ├── App.tsx, entry-client.tsx, entry-server.tsx, index.css
+│   │   ├── tests/               seo.test.ts, property-search.test.ts, ssr.test.ts
+│   │   ├── Dockerfile, vite.config.ts, vitest.config.ts, index.html
 │   │   └── package.json
 │   └── wordpress/README.md      reserved for Sprint 7
 ├── packages/
-│   ├── shared-types/            API envelopes and health contracts
-│   └── validation/              shared Zod primitives (email, phone, slug, pagination, ids)
+│   ├── shared-types/            API envelopes and contracts
+│   └── validation/              shared Zod schemas (auth, properties, enquiries, search)
 ├── docs/api.md
+├── docs/frontend.md
 ├── docker-compose.yml
 ├── .env.example
 ├── package.json
@@ -151,9 +172,10 @@ Browser :3000  →  Vite dev server  →  /api/* proxy  →  Express API :4000  
 **Docker Compose**
 
 ```text
-Browser :3000  →  web container (Nginx)
-                    ├── /*       → React build (SPA fallback)
-                    └── /api/*   → api container :4000  →  MySQL :3306 + Redis :6379
+Browser :3000  →  web container (Node SSR server)
+                    ├── /*       → server-rendered React HTML + static assets
+                    ├── /api/*   → api container :4000  →  MySQL :3306 + Redis :6379
+                    └── SSR data → api container :4000
 ```
 
 The browser always calls the API on the same origin. This avoids CORS in normal use and prepares the app for first-party cookies and CSRF protection.
@@ -240,21 +262,23 @@ pnpm dev
 - Liveness: [http://localhost:4000/api/v1/health](http://localhost:4000/api/v1/health)
 - Readiness: [http://localhost:4000/api/v1/health/ready](http://localhost:4000/api/v1/health/ready)
 
-Open the website. The **Live platform status** card should show:
-
-- API — **Connected**
-- MySQL database — **Ready**
-- Redis cache — **Ready** (or **Not configured** when `REDIS_URL` is empty)
+Open the website. The homepage loads featured properties and locations from the API. With no published properties, the featured section shows an empty-state message; with published properties it shows cards. Property, location and developer pages work from the same API, and `/api/v1/health` reports the API, MySQL and Redis state.
 
 Useful individual commands:
 
 ```bash
 pnpm dev:api             # API only
-pnpm dev:web             # web only
+pnpm dev:web             # web only (Vite client dev server with /api proxy)
 pnpm db:studio           # Prisma Studio
 pnpm db:validate         # validate Prisma schema
 pnpm db:generate         # regenerate Prisma client after schema edits
+pnpm --filter @landsadda/web build     # client + SSR bundles
+pnpm --filter @landsadda/web start     # Node SSR server (after build)
+pnpm --filter @landsadda/web prerender # static HTML, robots.txt, sitemap.xml
+pnpm --filter @landsadda/web test      # web Vitest suite
 ```
+
+`pnpm dev` serves the client-rendered Vite app for fast development. To test server rendering locally, build and start the Node SSR server instead: `pnpm --filter @landsadda/web build && API_PROXY_TARGET=http://localhost:4000 pnpm --filter @landsadda/web start` (default port 3000, override with `PORT`).
 
 ---
 
@@ -268,12 +292,12 @@ docker compose ps
 
 | Service | Container port | Host port (default) | Notes |
 | --- | --- | --- | --- |
-| `web` | 80 | 3000 | Nginx serves the React build and proxies `/api/` to `api:4000` |
+| `web` | 80 | 3000 | Node SSR server renders React pages, serves static assets and proxies `/api/` to `api:4000` |
 | `api` | 4000 | 4000 | Entrypoint runs `prisma migrate deploy`, then starts the API |
 | `mysql` | 3306 | 3306 | MySQL 8.4, data in the `mysql_data` volume |
 | `redis` | 6379 | 6379 | Redis 7.4 with AOF persistence, data in `redis_data` |
 
-Open [http://localhost:3000](http://localhost:3000). The web container proxies health checks to the API, so the status card should be fully green (API, MySQL, Redis all up).
+Open [http://localhost:3000](http://localhost:3000). The homepage loads featured properties and locations through the web container's API proxy. With the seed data only (no published properties), the featured section shows an empty-state message; after publishing properties it shows cards. The web container health check fetches `/robots.txt`.
 
 Seed the Docker database after the API is healthy:
 
@@ -287,7 +311,7 @@ Useful commands:
 
 ```bash
 docker compose logs -f api          # API logs
-docker compose logs -f web          # Nginx logs
+docker compose logs -f web          # web SSR server logs
 docker compose down                 # stop, keep database volumes
 docker compose down -v              # stop and delete database + Redis volumes
 ```
@@ -316,7 +340,10 @@ All secrets live in the root `.env` (git-ignored). `.env.example` is the templat
 | `ENQUIRY_DUPLICATE_WINDOW_MINUTES` | `10` | API | Same contact + same property inside this window returns `409 DUPLICATE_ENQUIRY`. |
 | `WEB_PORT` | `3000` | Vite, Compose | Vite dev/preview port and host port for the web container. |
 | `VITE_API_BASE_URL` | `/api/v1` | Web | Base path the browser uses for API calls. Keep same-origin in production. |
-| `VITE_API_PROXY_TARGET` | `http://localhost:4000` | Vite dev server | Where `/api` is proxied during `pnpm dev`. |
+| `VITE_API_PROXY_TARGET` | `http://localhost:4000` | Vite dev server, Node SSR server, prerender | API origin used for `/api` proxying and server-side data fetching. |
+| `API_PROXY_TARGET` | `http://api:4000` (Compose) | Node SSR server, prerender | Optional runtime override for the API origin. Compose sets it to the API service. |
+| `VITE_SITE_URL` | `http://localhost:3000` | Web build | Public origin used in canonical URLs, Open Graph tags, JSON-LD and `sitemap.xml`. Set to the production HTTPS origin. |
+| `SITE_URL` | `http://localhost:3000` | Node SSR server, prerender | Runtime override for the public site origin. |
 | `MYSQL_DATABASE` | `landsadda` | MySQL, Compose | Database name. |
 | `MYSQL_USER` | `landsadda` | MySQL, Compose | Application database user. |
 | `MYSQL_PASSWORD` | change me | MySQL, Compose | Application database password. |
@@ -499,9 +526,13 @@ Run the focused checks for this sprint:
 
 ```bash
 pnpm typecheck      # packages + API + web
-pnpm test           # API unit/HTTP tests (Vitest + supertest)
-pnpm build          # packages + API tsc build + web production build
+pnpm test           # API unit/HTTP tests (Vitest + supertest) and web tests (Vitest)
+pnpm build          # packages + API tsc build + web client and SSR builds
 pnpm db:validate    # Prisma schema validation
+
+pnpm --filter @landsadda/web test        # web tests only (32 tests)
+pnpm --filter @landsadda/web build       # client bundle + SSR bundle
+pnpm --filter @landsadda/web prerender   # static HTML, robots.txt and sitemap.xml
 
 # Optional: Prisma property repository against a real, migrated MySQL database
 MYSQL_TEST_DATABASE_URL=mysql://user:pass@127.0.0.1:3306/landsadda_test \
@@ -547,16 +578,20 @@ The Sprint 5 suites (`apps/api/tests/leads.test.ts`, `apps/api/tests/leads.repos
 
 The Sprint 2 OTP suite (`apps/api/tests/otp.test.ts`) covers: forgot-password for active, unknown and suspended accounts, hashed codes, `devCode` exposure and hiding, reset success with session revocation, old-password and new-password login, single-use codes, wrong-code counting and lockout, expired codes, invalidation of older codes on resend, email verification including activation of a `PENDING_VERIFICATION` account, phone verification, login by email or SMS OTP, unknown identifiers, validation errors, and reset attempts for unknown emails.
 
+The Sprint 6 web suites (`apps/web/tests/seo.test.ts`, `apps/web/tests/property-search.test.ts`, `apps/web/tests/ssr.test.ts`) run in Node without a browser, MySQL or a live API. They cover formatting, metadata escaping, Open Graph/Twitter output, structured data builders, sitemap XML escaping and deduplication, `robots.txt`, blog and policy content, property search URL parsing and serialisation, and full server renders with a mocked API for the homepage, property list and detail, missing property (`404`), locations, developers, blog, policies, contact, login and the account loader. They also cover API-offline fallbacks and sitemap generation with and without API data.
+
+In the build environment, `pnpm --filter @landsadda/web build`, the Node SSR server smoke check (home, blog, 404, `robots.txt`, `sitemap.xml`, static asset and API proxy `502` when the API is down) and `pnpm --filter @landsadda/web prerender` (20 static pages, `404.html`, `robots.txt`, `sitemap.xml`) ran successfully. A browser pass with real API data, a real enquiry submission, login/register and the account page has not been run in this environment; check those against a running API before release.
+
 ### Manual end-to-end check (needs MySQL and Redis)
 
 1. Start MySQL and Redis, apply migrations and seed.
-2. Run `pnpm dev`.
-3. Open [http://localhost:3000](http://localhost:3000).
-4. Confirm the **Live platform status** card shows API **Connected**, MySQL **Ready** and Redis **Ready** (or **Not configured** when `REDIS_URL` is empty).
-5. Stop the API process and press **Refresh status**; the card should show API **Offline** and the other two as **Not checked**.
-6. Restart the API and refresh again.
+2. Run `pnpm dev`, or build and run the SSR server as shown above.
+3. Open [http://localhost:3000](http://localhost:3000). Confirm the homepage loads featured properties and locations from the API (or shows the empty-state message when there are no published properties).
+4. Open `/properties`, apply a filter and reload the URL. Confirm the same filtered results return and the page title and canonical link match the filter.
+5. Open a property page, send an enquiry and check that the success message appears and the enquiry is stored (admin API or database).
+6. Register or sign in, open `/account`, and check favourites, enquiries, recently viewed and notifications. Stop the API and reload a public page; the error state should offer a retry.
 
-If the web app loads but the card says the API is offline, verify that `pnpm dev:api` is running on the port in `VITE_API_PROXY_TARGET`.
+If the homepage shows that properties could not be loaded, verify that the API is running on the port in `VITE_API_PROXY_TARGET` (or `API_PROXY_TARGET` for the SSR server).
 
 ---
 
@@ -564,9 +599,10 @@ If the web app loads but the card says the API is offline, verify that `pnpm dev
 
 | Symptom | Check |
 | --- | --- |
-| Status card shows API **Offline** | Is the API running? Does `curl http://localhost:4000/api/v1/health` work? Does `VITE_API_PROXY_TARGET` match the API port? |
-| Status card shows MySQL **Unavailable** | Is MySQL running and healthy? Does `DATABASE_URL` use the right user, password, host and database? Did `pnpm db:migrate` succeed? |
-| Status card shows Redis **Unavailable** | Is Redis running at `REDIS_URL`? For local API-only work, set `REDIS_URL=` to skip it. |
+| Homepage says featured properties are not available | Is the API running? Does `curl http://localhost:4000/api/v1/health` work? Does `VITE_API_PROXY_TARGET` (or `API_PROXY_TARGET` for SSR) match the API port? |
+| Health readiness says MySQL is down | Is MySQL running and healthy? Does `DATABASE_URL` use the right user, password, host and database? Did `pnpm db:migrate` succeed? |
+| Health readiness says Redis is down | Is Redis running at `REDIS_URL`? For local API-only work, set `REDIS_URL=` to skip it. |
+| `sitemap.xml` lists only static pages | The API was unreachable when the sitemap was generated. The sitemap falls back to static pages and blog posts. Check the API origin and reload. |
 | `prisma migrate dev` cannot connect | Start MySQL first, or run `docker compose up -d mysql`; confirm the host port is not already in use. |
 | Seed exits with `NODE_ENV=production` error | The seed is development-only. Use a non-production environment. |
 | `EADDRINUSE` on port 3000 or 4000 | Change `WEB_PORT` or `API_PORT` in `.env`; if you change the API port, also update `VITE_API_PROXY_TARGET`. |
@@ -586,7 +622,7 @@ Logs are structured JSON from Pino. Set `LOG_LEVEL=debug` for more detail and `L
 | **3 (done)** | Property management backend | Property CRUD, validation, approval workflow, specifications, amenities, archive, publish, sold/rented, assignment, public property APIs, Cloudinary image/document uploads, favorites, saved searches, tests and docs. Property view tracking and enquiry/recently-viewed endpoints move to Sprint 4–5. |
 | **4 (done)** | Locations, search and filters | Hierarchical location CRUD and SEO location pages, developer endpoints, advanced property filters with location-hierarchy matching and slug filters, extra sorts, pagination, autocomplete, filter metadata, shareable search URLs, tests and docs. |
 | **5 (done)** | Enquiries and lead management | Public enquiry form with honeypot, rate limit and duplicate window; lead creation, assignment, priorities, status transitions and follow-up activities; visitor enquiries, property view tracking, recently viewed and notifications; admin and agent lead APIs; tests and docs. |
-| **6** | Public React frontend | Full homepage, all property and location pages, developer pages, comparison, blog pages, auth pages, policies, SSR/prerendering, sitemap, robots, structured data. |
+| **6 (done)** | Public React frontend | Full homepage, property, location and developer pages, enquiry form, blog, auth and account pages, policies, SSR/prerendering, sitemap, robots, structured data, web tests and docs. |
 | **7** | Admin dashboard and WordPress | `/admin/` analytics and all management modules, agent dashboard, headless WordPress at `cms.landsadda.com` feeding `landsadda.com/blog/`, SEO settings. |
 | **8** | Testing, optimisation and deployment | End-to-end and integration tests, performance and accessibility passes, production Compose/Nginx, HTTPS, backups, monitoring, launch checklist. |
 
@@ -615,7 +651,8 @@ Logs are structured JSON from Pino. Set `LOG_LEVEL=debug` for more detail and `L
 - Location and developer management requires `taxonomies.manage`. Hierarchy rank, cycle, child and in-use checks protect location integrity. Slugs are validated. Public location, developer, search and property endpoints only expose active, non-deleted records (and only published properties). Unknown slug filters return an empty list, not an error.
 - Audit logs record media, favorite, saved search, location, developer, enquiry and lead events without file contents or secrets.
 - The public enquiry form uses a `website` honeypot, a per-IP rate limit and a duplicate window. IP addresses are stored only as SHA-256 hashes for enquiries and property views. Lead lists, lead detail, assignment, status changes and activities are protected by `leads.*` permissions; agents only reach leads assigned to themselves. Notifications are scoped to the signed-in user. Property views only record published, non-deleted properties.
-- Not yet implemented (later sprints): a real email or SMS delivery provider, CSRF protection for cookie-based sessions, HTTPS termination, backup automation, and automated checks against live Cloudinary and MySQL 8 (the build environment used a mocked Cloudinary SDK and MariaDB 11.4).
+- Not yet implemented (later sprints): a real email or SMS delivery provider, CSRF protection for cookie-based sessions (web access and refresh tokens are stored in browser `localStorage` for now), HTTPS termination, backup automation, and automated checks against live Cloudinary and MySQL 8 (the build environment used a mocked Cloudinary SDK and MariaDB 11.4).
+- Public pages server-render meta tags and JSON-LD from escaped values. Auth and account pages use `noindex`; 404 pages return HTTP `404` with `noindex,follow` and no canonical link. Enquiry and auth forms validate on the client with the same Zod schemas as the API; the API remains the source of truth.
 
 ---
 

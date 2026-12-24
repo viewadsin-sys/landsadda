@@ -34,6 +34,12 @@ export default defineConfig(({ mode }) => {
     build: {
       target: 'es2022',
       sourcemap: false,
+      outDir: 'dist/client',
+      emptyOutDir: true,
+      commonjsOptions: {
+        // Workspace packages are linked outside node_modules and compile to CommonJS.
+        include: [/node_modules/, /packages[\\/]validation/, /packages[\\/]shared-types/],
+      },
     },
   };
 });

@@ -8,6 +8,6 @@
       "path": "sites/worker.js"
     }
   ],
-  "assetsDirectory": "apps/web/dist",
-  "spa": true
+  "assetsDirectory": "apps/web/dist/client",
+  "spa": false
 }

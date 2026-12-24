@@ -1,12 +1,12 @@
 name: landsadda
 
-# Local full stack: MySQL 8, Redis 7, the Express API and the Nginx-served web app.
+# Local full stack: MySQL 8, Redis 7, the Express API and the SSR Node web app.
 # 1. cp .env.example .env  and change every "change-me" value
 # 2. docker compose up --build -d
 # 3. Open http://localhost:3000
 #
-# The web container is the Nginx reverse proxy: it serves the React build and
-# forwards /api/* to the api container on port 4000.
+# The web container runs the Node SSR server: it renders React pages on the
+# server, serves static assets and proxies /api/* to the api container.
 
 services:
   mysql:
@@ -101,10 +101,22 @@ services:
     depends_on:
       api:
         condition: service_healthy
+    environment:
+      NODE_ENV: ${NODE_ENV:-development}
+      PORT: 80
+      HOST: 0.0.0.0
+      API_PROXY_TARGET: http://api:4000
+      SITE_URL: ${SITE_URL:-http://localhost:3000}
     ports:
       - "${WEB_PORT:-3000}:80"
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/ > /dev/null || exit 1"]
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:80/robots.txt').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))",
+        ]
       interval: 15s
       timeout: 5s
       retries: 5

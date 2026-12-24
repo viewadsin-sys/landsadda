@@ -4,26 +4,35 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#142B45" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+
+    <!-- The server renderer replaces this block with page-specific meta and JSON-LD. -->
+    <!--app-head-start-->
     <title>LANDSADDA | Find. Compare. Invest.</title>
     <meta
       name="description"
       content="Discover open plots, villa plots, villas and apartments in Hyderabad and Telangana. Compare prices, approvals and locations with LANDSADDA."
     />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-
-    <!-- Baseline Open Graph tags. Per-page SEO metadata arrives with the SSR layer. -->
+    <meta name="robots" content="index,follow" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="LANDSADDA" />
     <meta property="og:title" content="LANDSADDA | Find. Compare. Invest." />
     <meta
       property="og:description"
-      content="A modern property discovery platform for Hyderabad and Telangana. Find, compare and invest with confidence."
+      content="Discover open plots, villa plots, villas and apartments in Hyderabad and Telangana. Compare prices, approvals and locations with LANDSADDA."
     />
     <meta property="og:locale" content="en_IN" />
     <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="LANDSADDA | Find. Compare. Invest." />
+    <meta
+      name="twitter:description"
+      content="Discover open plots, villa plots, villas and apartments in Hyderabad and Telangana. Compare prices, approvals and locations with LANDSADDA."
+    />
+    <!--app-head-end-->
   </head>
   <body>
-    <div id="root"></div>
-    <script type="module" src="/src/main.tsx"></script>
+    <div id="root"><!--app-html--></div>
+    <!--app-state-->
+    <script type="module" src="/src/entry-client.tsx"></script>
   </body>
 </html>
