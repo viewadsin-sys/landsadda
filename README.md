@@ -2,9 +2,9 @@
 
 **Find. Compare. Invest.**
 
-LANDSADDA is a premium real estate discovery platform for Hyderabad and Telangana. This repository is a pnpm monorepo and currently contains **Sprint 1: Project Foundation and Configuration**, **Sprint 2: Authentication and User Management**, **Sprint 3: Property Management** (CRUD, approval workflow, public read API, Cloudinary media uploads, favorites and saved searches) and **Sprint 4: Locations, Search and Filters** (hierarchical location CRUD and SEO pages, developer endpoints, advanced property search, autocomplete and shareable search URLs).
+LANDSADDA is a premium real estate discovery platform for Hyderabad and Telangana. This repository is a pnpm monorepo and currently contains **Sprint 1: Project Foundation and Configuration**, **Sprint 2: Authentication and User Management**, **Sprint 3: Property Management** (CRUD, approval workflow, public read API, Cloudinary media uploads, favorites and saved searches) **Sprint 4: Locations, Search and Filters** (hierarchical location CRUD and SEO pages, developer endpoints, advanced property search, autocomplete and shareable search URLs) and **Sprint 5: Enquiries and Lead Management** (public enquiry form with spam protection, lead assignment, follow-ups, status tracking, property view tracking and notifications).
 
-> Sprints 1–4 deliver a working base, secure identity, property management, locations and search APIs, not the full product. Enquiries, dashboards, the full public website and WordPress integration are built in later sprints. See [Roadmap](#roadmap).
+> Sprints 1–5 deliver a working base, secure identity, property management, locations, search, enquiries and lead APIs, not the full product. Dashboards, the full public website and WordPress integration are built in later sprints. See [Roadmap](#roadmap).
 
 ---
 
@@ -59,7 +59,19 @@ Not included in Sprint 3: property view tracking and the enquiry/recently-viewed
 - **Tests and docs:** 7 location HTTP tests, 5 developer HTTP tests, 11 search/filter/URL tests, 7 location and developer repository tests with a mocked Prisma client, 6 more property repository tests and 1 more saved search test. The default suite is now 158 tests; the 2 live MySQL tests are skipped unless `MYSQL_TEST_DATABASE_URL` is set.
 - **No database changes:** the `locations` and `developers` tables were already in the initial migration, so no new migration or seed change was needed.
 
-Not in Sprint 2: a real email or SMS provider (codes are logged in development and returned as `devCode` outside production), CSRF cookies for browser sessions, and admin user management screens.
+### Sprint 5 adds
+
+- **Public enquiry form:** `POST /enquiries` works for anonymous visitors and signed-in users (the enquiry is linked to `userId`). `propertyId` is optional and must be a published property. Each enquiry creates one lead (`NEW`, priority `MEDIUM`) in the same step. Responses return the enquiry id, lead id and contact details; IP hashes and user agents are stored but never returned.
+- **Spam protection:** a `website` honeypot field (`400 SPAM_DETECTED`), a per-IP enquiry rate limit (`ENQUIRY_RATE_LIMIT_MAX` per `ENQUIRY_RATE_LIMIT_WINDOW_MS`, default 10 per 10 minutes, `429 RATE_LIMITED`) and duplicate suppression for the same email or phone and property inside `ENQUIRY_DUPLICATE_WINDOW_MINUTES` (default 10, `409 DUPLICATE_ENQUIRY`).
+- **Visitor endpoints:** `GET /users/me/enquiries` lists the caller's enquiries with property summary and lead status; `POST /properties/:id/views` records anonymous or signed-in views (published properties only); `GET /users/me/recently-viewed` lists the latest view per published property, newest first, without duplicates.
+- **Admin enquiries and leads:** `GET /admin/enquiries` (filters: multi-word `q`, status, source, propertyId, from, to), `GET /admin/enquiries/:id` (full enquiry, contact, property, user, lead and activities), `POST /admin/enquiries/:id/assign` (assign to an active agent, change priority or unassign) and `GET /admin/leads` / `GET /admin/leads/:id` with status, priority, agent, unassigned, property, date and search filters. All require `leads.read`; assignment requires `leads.assign`.
+- **Lead workflow:** `PATCH /admin/leads/:id/status` applies allowed status transitions (`NEW` → `CONTACTED`/`FOLLOW_UP`/`CLOSED`, etc.), copies the status to the enquiry, sets `convertedAt` and `closedAt`, adds a `STATUS_CHANGE` activity and writes `lead.status_changed`. Invalid steps return `409 INVALID_STATUS_TRANSITION`. `POST /admin/leads/:id/activities` adds follow-up notes, calls, emails, WhatsApp messages, meetings, site visits and follow-ups with optional due and completion times.
+- **Agent workspace:** `GET /agent/leads`, `GET /agent/leads/:id` and `POST /agent/leads/:id/activities` use `leads.read.assigned` and `leads.update.assigned`. Agents only see and update leads assigned to themselves; any other lead returns `404 LEAD_NOT_FOUND`.
+- **Notifications:** a new enquiry creates an `ENQUIRY_RECEIVED` notification for active users who can read leads (`leads.read` or `*`). Assignment creates an `ENQUIRY_ASSIGNED` notification for the agent. `GET /users/me/notifications`, `PATCH /users/me/notifications/:id/read` and `POST /users/me/notifications/read-all` read and update the signed-in user's inbox only.
+- **Tests and docs:** 11 HTTP tests with in-memory repositories and 8 Prisma repository tests with a mocked client cover enquiry creation, spam protection, duplicate windows, own/admin/agent lists, assignment, status transitions, activities, property views, recently viewed and notifications. The default suite is now 177 tests; the 2 live MySQL tests are skipped unless `MYSQL_TEST_DATABASE_URL` is set.
+- **No database changes:** the `enquiries`, `leads`, `enquiry_activities`, `property_views` and `notifications` tables and the lead permissions were already in the initial migration and seed.
+
+Not in Sprint 5: real-time push, email or SMS delivery for notifications (alerts are stored in the `notifications` table and read through the API), agent property and profile endpoints, and dashboard screens (Sprint 7).
 
 ### Sprint 1 is not
 
@@ -91,14 +103,15 @@ The product keeps React and React Router and adds a Vite SSR/prerender layer. Pu
 │   │   │   ├── middleware/      error-handler.ts, rate-limit.ts, request-context.ts
 │   │   │   ├── modules/         health, auth, users, roles, properties,
 │   │   │   │                    media, favorites, saved-searches,
-│   │   │   │                    locations, developers, search
+│   │   │   │                    locations, developers, search, leads,
+│   │   │   │                    views, notifications
 │   │   │   ├── types/           express.d.ts
 │   │   │   ├── utils/           api-response.ts, app-error.ts, async-handler.ts
 │   │   │   ├── app.ts
 │   │   │   └── server.ts
 │   │   ├── tests/               health, auth, otp, properties, media,
 │   │   │                        favorites, saved-searches, locations,
-│   │   │                        developers, search and repository tests
+│   │   │                        developers, search, leads and repository tests
 │   │   ├── Dockerfile
 │   │   ├── docker-entrypoint.sh
 │   │   └── package.json
@@ -298,6 +311,9 @@ All secrets live in the root `.env` (git-ignored). `.env.example` is the templat
 | `RATE_LIMIT_MAX` | `300` | API | Maximum API requests per IP per window. |
 | `AUTH_RATE_LIMIT_WINDOW_MS` | `900000` | API | Window for the stricter auth rate limit in milliseconds. |
 | `AUTH_RATE_LIMIT_MAX` | `20` | API | Maximum requests per IP per window for register, login, refresh and logout. |
+| `ENQUIRY_RATE_LIMIT_WINDOW_MS` | `600000` | API | Window for the public enquiry form rate limit in milliseconds. |
+| `ENQUIRY_RATE_LIMIT_MAX` | `10` | API | Maximum enquiries per IP per window. |
+| `ENQUIRY_DUPLICATE_WINDOW_MINUTES` | `10` | API | Same contact + same property inside this window returns `409 DUPLICATE_ENQUIRY`. |
 | `WEB_PORT` | `3000` | Vite, Compose | Vite dev/preview port and host port for the web container. |
 | `VITE_API_BASE_URL` | `/api/v1` | Web | Base path the browser uses for API calls. Keep same-origin in production. |
 | `VITE_API_PROXY_TARGET` | `http://localhost:4000` | Vite dev server | Where `/api` is proxied during `pnpm dev`. |
@@ -447,6 +463,23 @@ Summary of live endpoints:
 | `DELETE` | `/api/v1/developers/:id` | Soft delete a developer. Requires `taxonomies.manage`. |
 | `GET` | `/api/v1/search/autocomplete` | Public location and published property suggestions for a search box. |
 | `GET` | `/api/v1/search/filters` | Public filter options, active taxonomies and published price/area ranges. |
+| `POST` | `/api/v1/enquiries` | Public enquiry form (optional Bearer token). Creates an enquiry and a lead. |
+| `GET` | `/api/v1/users/me/enquiries` | List the caller's own enquiries. |
+| `POST` | `/api/v1/properties/:id/views` | Record a view of a published property (optional Bearer token). |
+| `GET` | `/api/v1/users/me/recently-viewed` | Recently viewed published properties for the caller. |
+| `GET` | `/api/v1/users/me/notifications` | The caller's notification inbox. |
+| `PATCH` | `/api/v1/users/me/notifications/:id/read` | Mark one notification read. |
+| `POST` | `/api/v1/users/me/notifications/read-all` | Mark all unread notifications read. |
+| `GET` | `/api/v1/admin/enquiries` | Admin enquiry queue with search, status, source, property and date filters. Requires `leads.read`. |
+| `GET` | `/api/v1/admin/enquiries/:id` | Admin enquiry detail with lead and activities. Requires `leads.read`. |
+| `POST` | `/api/v1/admin/enquiries/:id/assign` | Assign the enquiry lead to an agent, change priority or unassign. Requires `leads.assign`. |
+| `GET` | `/api/v1/admin/leads` | Admin lead list with status, priority, agent, unassigned, property, date and search filters. Requires `leads.read`. |
+| `GET` | `/api/v1/admin/leads/:id` | Admin lead detail with contact and activities. Requires `leads.read`. |
+| `PATCH` | `/api/v1/admin/leads/:id/status` | Change lead status with transition checks. Requires `leads.update`. |
+| `POST` | `/api/v1/admin/leads/:id/activities` | Add a follow-up activity to a lead. Requires `leads.update`. |
+| `GET` | `/api/v1/agent/leads` | Leads assigned to the calling agent. Requires `leads.read.assigned`. |
+| `GET` | `/api/v1/agent/leads/:id` | Assigned lead detail. Requires `leads.read.assigned`. |
+| `POST` | `/api/v1/agent/leads/:id/activities` | Add a follow-up activity to an assigned lead. Requires `leads.update.assigned`. |
 
 Quick checks:
 
@@ -510,6 +543,8 @@ The taxonomy repository suite (`apps/api/tests/taxonomy.repository.test.ts`) cal
 
 No live MySQL 8 server or Docker daemon was available in the build environment for this sprint. The new Prisma repositories were checked with a mocked Prisma client only. Run the optional live MySQL suite and a manual location/developer check against a real database before release.
 
+The Sprint 5 suites (`apps/api/tests/leads.test.ts`, `apps/api/tests/leads.repository.test.ts`) run the real enquiry, lead, view and notification services and routes against in-memory repositories, and call the Prisma repositories with a mocked client. They cover public enquiry creation with linked user, honeypot, duplicate window, rate-limit defaults, invalid or unpublished property, lead creation, notification recipients, audit logs, visitor own enquiries, admin enquiry filters and detail, lead assignment and unassignment, invalid or suspended agents, admin and agent lead lists, ownership scope, allowed and blocked status transitions, status sync to the enquiry, converted and closed timestamps, activity validation and history, property view tracking, recently viewed deduplication and archiving, and notification read, read-all and ownership checks. No live MySQL 8 server was available in the build environment; run the optional live MySQL suite and a manual enquiry/lead check against a real database before release.
+
 The Sprint 2 OTP suite (`apps/api/tests/otp.test.ts`) covers: forgot-password for active, unknown and suspended accounts, hashed codes, `devCode` exposure and hiding, reset success with session revocation, old-password and new-password login, single-use codes, wrong-code counting and lockout, expired codes, invalidation of older codes on resend, email verification including activation of a `PENDING_VERIFICATION` account, phone verification, login by email or SMS OTP, unknown identifiers, validation errors, and reset attempts for unknown emails.
 
 ### Manual end-to-end check (needs MySQL and Redis)
@@ -550,7 +585,7 @@ Logs are structured JSON from Pino. Set `LOG_LEVEL=debug` for more detail and `L
 | **2 (done)** | Authentication and user management | Register, login, logout, refresh-token rotation, password hashing, OTP verification, forgot/reset password, roles and permissions, profile endpoints, audit logs. |
 | **3 (done)** | Property management backend | Property CRUD, validation, approval workflow, specifications, amenities, archive, publish, sold/rented, assignment, public property APIs, Cloudinary image/document uploads, favorites, saved searches, tests and docs. Property view tracking and enquiry/recently-viewed endpoints move to Sprint 4–5. |
 | **4 (done)** | Locations, search and filters | Hierarchical location CRUD and SEO location pages, developer endpoints, advanced property filters with location-hierarchy matching and slug filters, extra sorts, pagination, autocomplete, filter metadata, shareable search URLs, tests and docs. |
-| **5** | Enquiries and lead management | Enquiry form API, spam protection, lead creation and assignment, agent follow-ups, status tracking, notifications, admin and agent APIs. |
+| **5 (done)** | Enquiries and lead management | Public enquiry form with honeypot, rate limit and duplicate window; lead creation, assignment, priorities, status transitions and follow-up activities; visitor enquiries, property view tracking, recently viewed and notifications; admin and agent lead APIs; tests and docs. |
 | **6** | Public React frontend | Full homepage, all property and location pages, developer pages, comparison, blog pages, auth pages, policies, SSR/prerendering, sitemap, robots, structured data. |
 | **7** | Admin dashboard and WordPress | `/admin/` analytics and all management modules, agent dashboard, headless WordPress at `cms.landsadda.com` feeding `landsadda.com/blog/`, SEO settings. |
 | **8** | Testing, optimisation and deployment | End-to-end and integration tests, performance and accessibility passes, production Compose/Nginx, HTTPS, backups, monitoring, launch checklist. |
@@ -563,7 +598,7 @@ Logs are structured JSON from Pino. Set `LOG_LEVEL=debug` for more detail and `L
 - Helmet sets security headers; `x-powered-by` is disabled.
 - CORS uses an explicit allow-list; unknown origins receive `403 CORS_ORIGIN_DENIED`.
 - Input bodies are capped at 1 MB and malformed JSON is rejected with `400 INVALID_JSON`.
-- API rate limiting is enabled, with a stricter limit on register, login, refresh and logout.
+- API rate limiting is enabled, with a stricter limit on register, login, refresh and logout, and on the public enquiry form.
 - Passwords are hashed with bcrypt; response bodies never include hashes, refresh tokens or JWT secrets.
 - Access tokens are short-lived HS256 JWTs. Refresh tokens are random, stored only as HMAC-SHA256 hashes and rotated on every use; reuse revokes the whole token family.
 - Login uses a dummy hash comparison for unknown emails to keep response times similar.
@@ -578,7 +613,8 @@ Logs are structured JSON from Pino. Set `LOG_LEVEL=debug` for more detail and `L
 - Cloudinary credentials stay in environment variables; the API secret is never returned or logged. When the keys are not set, media uploads and private downloads return `503 MEDIA_NOT_CONFIGURED`.
 - Favorites and saved searches are always scoped to the authenticated user; another user's saved search id returns `404`. Saved search filters reject unknown keys.
 - Location and developer management requires `taxonomies.manage`. Hierarchy rank, cycle, child and in-use checks protect location integrity. Slugs are validated. Public location, developer, search and property endpoints only expose active, non-deleted records (and only published properties). Unknown slug filters return an empty list, not an error.
-- Audit logs record media, favorite, saved search, location and developer events without file contents or secrets.
+- Audit logs record media, favorite, saved search, location, developer, enquiry and lead events without file contents or secrets.
+- The public enquiry form uses a `website` honeypot, a per-IP rate limit and a duplicate window. IP addresses are stored only as SHA-256 hashes for enquiries and property views. Lead lists, lead detail, assignment, status changes and activities are protected by `leads.*` permissions; agents only reach leads assigned to themselves. Notifications are scoped to the signed-in user. Property views only record published, non-deleted properties.
 - Not yet implemented (later sprints): a real email or SMS delivery provider, CSRF protection for cookie-based sessions, HTTPS termination, backup automation, and automated checks against live Cloudinary and MySQL 8 (the build environment used a mocked Cloudinary SDK and MariaDB 11.4).
 
 ---

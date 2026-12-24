@@ -18,6 +18,7 @@ export default defineConfig({
       OTP_TTL_SECONDS: '600',
       OTP_MAX_ATTEMPTS: '5',
       AUTH_RATE_LIMIT_MAX: '1000',
+      ENQUIRY_RATE_LIMIT_MAX: '1000',
     },
   },
 });

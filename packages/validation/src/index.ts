@@ -1028,3 +1028,235 @@ export function serializePropertySearchQuery(input: PropertySearchParams): strin
 
   return parts.join('&');
 }
+
+/* -------------------------------------------------------------------------- */
+/*                      Enquiries, leads, views and alerts                    */
+/* -------------------------------------------------------------------------- */
+
+export const enquirySourceSchema = z.enum([
+  'PROPERTY_PAGE',
+  'CONTACT_PAGE',
+  'HOMEPAGE_CTA',
+  'WHATSAPP',
+  'PHONE',
+  'WALK_IN',
+  'REFERRAL',
+  'OTHER',
+]);
+
+export const enquiryStatusSchema = z.enum([
+  'NEW',
+  'CONTACTED',
+  'FOLLOW_UP',
+  'INTERESTED',
+  'CONVERTED',
+  'CLOSED',
+]);
+
+export const leadStatusSchema = z.enum([
+  'NEW',
+  'CONTACTED',
+  'FOLLOW_UP',
+  'INTERESTED',
+  'CONVERTED',
+  'CLOSED',
+]);
+
+export const leadPrioritySchema = z.enum(['LOW', 'MEDIUM', 'HIGH', 'URGENT']);
+
+/** Activity types that staff may add by hand. STATUS_CHANGE and ASSIGNMENT are system generated. */
+export const activityTypeSchema = z.enum([
+  'NOTE',
+  'CALL',
+  'EMAIL',
+  'WHATSAPP',
+  'MEETING',
+  'SITE_VISIT',
+  'FOLLOW_UP',
+]);
+
+export const createEnquirySchema = z.object({
+  name: z.string().trim().min(2, 'Name must contain at least 2 characters').max(120, 'Name is too long'),
+  phone: indianMobileSchema,
+  email: emailSchema,
+  message: z
+    .string()
+    .trim()
+    .min(10, 'Message must contain at least 10 characters')
+    .max(2000, 'Message is too long'),
+  propertyId: optionalText(uuidSchema),
+  propertyReference: optionalText(z.string().trim().max(120, 'Property reference is too long')),
+  source: enquirySourceSchema.default('PROPERTY_PAGE'),
+  /** Honeypot field. Real visitors leave it empty. */
+  website: z.string().max(200, 'Spam field is too long').optional(),
+});
+
+export type CreateEnquiryInput = z.infer<typeof createEnquirySchema>;
+
+export const enquiryListQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(50).default(12),
+});
+
+export type EnquiryListQuery = z.infer<typeof enquiryListQuerySchema>;
+
+const optionalQueryDate = z.preprocess(
+  (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+  z.coerce.date().optional(),
+);
+
+export const adminEnquiryListQuerySchema = z
+  .object({
+    q: queryText(120),
+    status: enquiryStatusSchema.optional(),
+    source: enquirySourceSchema.optional(),
+    propertyId: uuidSchema.optional(),
+    from: optionalQueryDate,
+    to: optionalQueryDate,
+    page: z.coerce.number().int().min(1).default(1),
+    limit: z.coerce.number().int().min(1).max(100).default(20),
+  })
+  .superRefine((value, ctx) => {
+    if (value.from && value.to && value.from > value.to) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['to'],
+        message: 'to must be on or after from',
+      });
+    }
+  });
+
+export type AdminEnquiryListQuery = z.infer<typeof adminEnquiryListQuerySchema>;
+
+export const assignLeadSchema = z.object({
+  /** Null removes the current agent. */
+  agentId: uuidSchema.nullable(),
+  priority: leadPrioritySchema.optional(),
+});
+
+export type AssignLeadInput = z.infer<typeof assignLeadSchema>;
+
+export const updateLeadStatusSchema = z.object({
+  status: leadStatusSchema,
+  note: optionalText(z.string().trim().max(1000, 'Note is too long')),
+});
+
+export type UpdateLeadStatusInput = z.infer<typeof updateLeadStatusSchema>;
+
+export const createLeadActivitySchema = z
+  .object({
+    type: activityTypeSchema,
+    note: optionalText(z.string().trim().max(2000, 'Note is too long')),
+    dueAt: optionalNullable(z.coerce.date()),
+    completedAt: optionalNullable(z.coerce.date()),
+  })
+  .superRefine((value, ctx) => {
+    if (value.note === undefined && value.dueAt === undefined && value.completedAt === undefined) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['note'],
+        message: 'Add a note, a due date or a completion time',
+      });
+      return;
+    }
+
+    if (value.type === 'NOTE' && value.note === undefined) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['note'],
+        message: 'A note activity needs a note',
+      });
+    }
+
+    if (value.type === 'FOLLOW_UP' && value.dueAt === undefined) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['dueAt'],
+        message: 'A follow-up needs a due date',
+      });
+    }
+  });
+
+export type CreateLeadActivityInput = z.infer<typeof createLeadActivitySchema>;
+
+const leadListBase = {
+  q: queryText(120),
+  status: leadStatusSchema.optional(),
+  priority: leadPrioritySchema.optional(),
+  propertyId: uuidSchema.optional(),
+  from: optionalQueryDate,
+  to: optionalQueryDate,
+};
+
+function refineLeadDateRange(
+  value: { from?: Date; to?: Date },
+  ctx: z.RefinementCtx,
+): void {
+  if (value.from && value.to && value.from > value.to) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['to'],
+      message: 'to must be on or after from',
+    });
+  }
+}
+
+export const adminLeadListQuerySchema = z
+  .object({
+    ...leadListBase,
+    assignedAgentId: uuidSchema.optional(),
+    unassigned: booleanQuery.optional(),
+    page: z.coerce.number().int().min(1).default(1),
+    limit: z.coerce.number().int().min(1).max(100).default(20),
+  })
+  .superRefine((value, ctx) => {
+    refineLeadDateRange(value, ctx);
+
+    if (value.assignedAgentId && value.unassigned) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['unassigned'],
+        message: 'Use assignedAgentId or unassigned, not both',
+      });
+    }
+  });
+
+export type AdminLeadListQuery = z.infer<typeof adminLeadListQuerySchema>;
+
+export const agentLeadListQuerySchema = z
+  .object({
+    ...leadListBase,
+    page: z.coerce.number().int().min(1).default(1),
+    limit: z.coerce.number().int().min(1).max(50).default(20),
+  })
+  .superRefine(refineLeadDateRange);
+
+export type AgentLeadListQuery = z.infer<typeof agentLeadListQuerySchema>;
+
+export const propertyViewSchema = z.object({
+  visitorId: optionalText(
+    z
+      .string()
+      .trim()
+      .min(8, 'Visitor id must contain at least 8 characters')
+      .max(64, 'Visitor id is too long')
+      .regex(/^[A-Za-z0-9._-]+$/, 'Visitor id has an invalid format'),
+  ),
+  referrer: optionalText(z.string().trim().url('Enter a valid referrer URL').max(1000, 'Referrer is too long')),
+});
+
+export type PropertyViewInput = z.infer<typeof propertyViewSchema>;
+
+export const recentlyViewedQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(24).default(12),
+});
+
+export type RecentlyViewedQuery = z.infer<typeof recentlyViewedQuerySchema>;
+
+export const notificationListQuerySchema = z.object({
+  unreadOnly: booleanQuery.optional(),
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(50).default(20),
+});
+
+export type NotificationListQuery = z.infer<typeof notificationListQuerySchema>;

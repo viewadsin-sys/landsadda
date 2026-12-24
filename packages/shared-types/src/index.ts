@@ -592,3 +592,190 @@ export interface SearchFilterOptions {
   /** Minimum and maximum area of published properties. Null when none exist. */
   areaRange: { min: number; max: number } | null;
 }
+
+/* -------------------------------------------------------------------------- */
+/*                          Enquiries, leads and views                        */
+/* -------------------------------------------------------------------------- */
+
+export type EnquirySourceValue =
+  | 'PROPERTY_PAGE'
+  | 'CONTACT_PAGE'
+  | 'HOMEPAGE_CTA'
+  | 'WHATSAPP'
+  | 'PHONE'
+  | 'WALK_IN'
+  | 'REFERRAL'
+  | 'OTHER';
+
+export type EnquiryStatusValue =
+  | 'NEW'
+  | 'CONTACTED'
+  | 'FOLLOW_UP'
+  | 'INTERESTED'
+  | 'CONVERTED'
+  | 'CLOSED';
+
+export type LeadStatusValue =
+  | 'NEW'
+  | 'CONTACTED'
+  | 'FOLLOW_UP'
+  | 'INTERESTED'
+  | 'CONVERTED'
+  | 'CLOSED';
+
+export type LeadPriorityValue = 'LOW' | 'MEDIUM' | 'HIGH' | 'URGENT';
+
+export type ActivityTypeValue =
+  | 'NOTE'
+  | 'CALL'
+  | 'EMAIL'
+  | 'WHATSAPP'
+  | 'MEETING'
+  | 'SITE_VISIT'
+  | 'FOLLOW_UP'
+  | 'STATUS_CHANGE'
+  | 'ASSIGNMENT';
+
+export type NotificationTypeValue =
+  | 'ENQUIRY_RECEIVED'
+  | 'ENQUIRY_ASSIGNED'
+  | 'PROPERTY_SUBMITTED'
+  | 'PROPERTY_APPROVED'
+  | 'PROPERTY_REJECTED'
+  | 'PROPERTY_PUBLISHED'
+  | 'SYSTEM';
+
+export interface LeadUserRef {
+  id: string;
+  name: string;
+  email: string;
+}
+
+export interface EnquiryLeadSummary {
+  id: string;
+  status: LeadStatusValue;
+  priority: LeadPriorityValue;
+  assignedAgent: LeadUserRef | null;
+}
+
+/** Safe enquiry view for the visitor who created it. Never contains IP or user-agent data. */
+export interface EnquirySummary {
+  id: string;
+  propertyId: string | null;
+  propertyReference: string | null;
+  source: EnquirySourceValue;
+  status: EnquiryStatusValue;
+  name: string;
+  phone: string;
+  email: string;
+  message: string;
+  createdAt: string;
+  updatedAt: string;
+  property: PropertySummary | null;
+  lead: EnquiryLeadSummary | null;
+}
+
+/** Response of POST /enquiries. */
+export interface EnquiryCreateResult {
+  id: string;
+  leadId: string;
+  propertyId: string | null;
+  propertyReference: string | null;
+  source: EnquirySourceValue;
+  status: EnquiryStatusValue;
+  name: string;
+  email: string;
+  phone: string;
+  message: string;
+  createdAt: string;
+}
+
+export interface LeadActivitySummary {
+  id: string;
+  leadId: string;
+  actor: LeadUserRef | null;
+  type: ActivityTypeValue;
+  note: string | null;
+  dueAt: string | null;
+  completedAt: string | null;
+  createdAt: string;
+}
+
+export interface LeadEnquirySummary {
+  id: string;
+  propertyId: string | null;
+  propertyReference: string | null;
+  source: EnquirySourceValue;
+  status: EnquiryStatusValue;
+  name: string;
+  email: string;
+  phone: string;
+  message: string;
+  userId: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface LeadSummary {
+  id: string;
+  enquiryId: string;
+  propertyId: string | null;
+  property: PropertySummary | null;
+  status: LeadStatusValue;
+  priority: LeadPriorityValue;
+  assignedAgent: LeadUserRef | null;
+  assignedBy: LeadUserRef | null;
+  assignedAt: string | null;
+  convertedAt: string | null;
+  closedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface LeadDetail extends LeadSummary {
+  enquiry: LeadEnquirySummary;
+  activities: LeadActivitySummary[];
+}
+
+/** Full admin view of an enquiry, including its lead and follow-up history. */
+export interface EnquiryAdminDetail {
+  id: string;
+  propertyId: string | null;
+  propertyReference: string | null;
+  source: EnquirySourceValue;
+  status: EnquiryStatusValue;
+  name: string;
+  email: string;
+  phone: string;
+  message: string;
+  userId: string | null;
+  createdAt: string;
+  updatedAt: string;
+  property: PropertySummary | null;
+  user: LeadUserRef | null;
+  lead: LeadDetail | null;
+}
+
+export interface PropertyViewResult {
+  recorded: true;
+  viewedAt: string;
+}
+
+export interface RecentlyViewedItem {
+  viewedAt: string;
+  property: PropertySummary;
+}
+
+export interface NotificationItem {
+  id: string;
+  type: NotificationTypeValue;
+  title: string;
+  message: string;
+  data: Record<string, unknown> | null;
+  readAt: string | null;
+  createdAt: string;
+}
+
+export interface NotificationReadAllResult {
+  updated: number;
+}

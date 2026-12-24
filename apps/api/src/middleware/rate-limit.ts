@@ -43,3 +43,14 @@ export function createAuthRateLimiter() {
     handler: rateLimitHandler,
   });
 }
+
+/** Stricter per-IP limit for the public enquiry form. */
+export function createEnquiryRateLimiter() {
+  return rateLimit({
+    windowMs: env.ENQUIRY_RATE_LIMIT_WINDOW_MS,
+    limit: env.ENQUIRY_RATE_LIMIT_MAX,
+    standardHeaders: true,
+    legacyHeaders: false,
+    handler: rateLimitHandler,
+  });
+}

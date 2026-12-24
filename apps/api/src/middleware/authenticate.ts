@@ -35,6 +35,23 @@ export function createAuthenticate(service: AuthService): RequestHandler {
   });
 }
 
+/**
+ * Like `createAuthenticate`, but lets requests without an Authorization header
+ * continue as anonymous. A provided header must still be valid.
+ */
+export function createOptionalAuthenticate(service: AuthService): RequestHandler {
+  const authenticate = createAuthenticate(service);
+
+  return (req, res, next) => {
+    if (!req.header('authorization')) {
+      next();
+      return;
+    }
+
+    void authenticate(req, res, next);
+  };
+}
+
 /** Requires the authenticated user to hold a permission. Use after `authenticate`. */
 export function requirePermission(permission: string): RequestHandler {
   return (req, _res, next) => {

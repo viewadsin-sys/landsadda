@@ -1,6 +1,6 @@
 # LANDSADDA API — v1
 
-**Status:** Sprint 1 foundation + Sprint 2 authentication, roles, permissions, profile, OTP verification and password recovery + Sprint 3 property management (CRUD, approval workflow, public read API, Cloudinary image and document uploads, favorites and saved searches) + Sprint 4 locations, developers, advanced search, autocomplete and shareable search URLs. The endpoints under **Implemented** are live. The endpoints under **Planned** describe the agreed contract and are not available yet.
+**Status:** Sprint 1 foundation + Sprint 2 authentication, roles, permissions, profile, OTP verification and password recovery + Sprint 3 property management (CRUD, approval workflow, public read API, Cloudinary image and document uploads, favorites and saved searches) + Sprint 4 locations, developers, advanced search, autocomplete and shareable search URLs + Sprint 5 enquiries, lead management, property view tracking and notifications. The endpoints under **Implemented** are live. The endpoints under **Planned** describe the agreed contract and are not available yet.
 
 | Environment | Base URL |
 | --- | --- |
@@ -14,7 +14,7 @@
 - Every response has a request id. Send a safe `X-Request-Id` (letters, numbers, `.`, `_`, `-`; max 64 characters) to trace a call, or let the API generate one. The value is echoed in the `X-Request-Id` response header and in `meta.requestId`.
 - Errors never include stack traces. In production, unexpected errors return a generic message.
 - The browser calls the API through the same origin (`/api/v1`) so cookies and future CSRF tokens stay first-party.
-- Rate limit: `RATE_LIMIT_MAX` requests per `RATE_LIMIT_WINDOW_MS` (default 300 per 15 minutes) per IP. Health endpoints are excluded. Credential endpoints (`/auth/register`, `/auth/login`, `/auth/refresh`, `/auth/logout`) use a stricter limit: `AUTH_RATE_LIMIT_MAX` per `AUTH_RATE_LIMIT_WINDOW_MS` (default 20 per 15 minutes). Exceeding a limit returns `429 RATE_LIMITED`.
+- Rate limit: `RATE_LIMIT_MAX` requests per `RATE_LIMIT_WINDOW_MS` (default 300 per 15 minutes) per IP. Health endpoints are excluded. Credential endpoints (`/auth/register`, `/auth/login`, `/auth/refresh`, `/auth/logout`) use a stricter limit: `AUTH_RATE_LIMIT_MAX` per `AUTH_RATE_LIMIT_WINDOW_MS` (default 20 per 15 minutes). The public enquiry form uses `ENQUIRY_RATE_LIMIT_MAX` per `ENQUIRY_RATE_LIMIT_WINDOW_MS` (default 10 per 10 minutes). Exceeding a limit returns `429 RATE_LIMITED`.
 
 ### Success envelope
 
@@ -85,7 +85,10 @@ Paginated endpoints will add `meta.pagination`:
 | 415 | `UNSUPPORTED_MEDIA_TYPE` | File type is not allowed, or the file contents do not match the declared type. |
 | 502 | `MEDIA_STORAGE_ERROR` | Cloudinary rejected a request or could not be reached. |
 | 503 | `MEDIA_NOT_CONFIGURED` | Cloudinary keys are not set on the server. |
-| 409 | `INVALID_STATUS_TRANSITION` | The property workflow step is not allowed from the current status. |
+| 400 | `SPAM_DETECTED` | The public enquiry form honeypot field was filled. |
+| 409 | `DUPLICATE_ENQUIRY` | The same contact sent an enquiry for the same property inside `ENQUIRY_DUPLICATE_WINDOW_MINUTES` (default 10). |
+| 409 | `INVALID_STATUS_TRANSITION` | The property workflow step or lead status change is not allowed from the current status. |
+| 404 | `ENQUIRY_NOT_FOUND` / `LEAD_NOT_FOUND` / `NOTIFICATION_NOT_FOUND` | Enquiry, lead or notification does not exist or is not available to the caller. |
 | 409 | `SLUG_CONFLICT` | A unique slug for a property, location or developer could not be generated, or an explicit slug is already in use. |
 | 409 | `LOCATION_HAS_CHILDREN` | The location still has child locations. |
 | 409 | `LOCATION_IN_USE` / `DEVELOPER_IN_USE` | Properties still reference the location or developer. |
@@ -746,16 +749,150 @@ Returns filter metadata for the public search UI:
 
 Sort values: `newest`, `oldest`, `price_asc`, `price_desc`, `area_asc`, `area_desc`, `price_per_sq_yard_asc`, `price_per_sq_yard_desc`.
 
+### Enquiries and leads
+
+Every enquiry creates one lead in the same step. A lead starts as `NEW` with priority `MEDIUM`. Enquiry and lead status values are the same: `NEW`, `CONTACTED`, `FOLLOW_UP`, `INTERESTED`, `CONVERTED`, `CLOSED`. Lead priorities are `LOW`, `MEDIUM`, `HIGH`, `URGENT`.
+
+#### `POST /api/v1/enquiries`
+
+Public enquiry form. A valid Bearer token is optional; when present, the enquiry is linked to that user (`userId`).
+
+Body:
+
+```json
+{
+  "name": "Asha Buyer",
+  "phone": "98765 43210",
+  "email": "asha@example.com",
+  "message": "Please share the price, approvals and site visit details.",
+  "propertyId": "uuid (optional)",
+  "propertyReference": "LS-1042 (optional)",
+  "source": "PROPERTY_PAGE (default)",
+  "website": ""
+}
+```
+
+- `name` 2–120 characters; `phone` is an Indian mobile number (spaces and hyphens are removed); `email` is valid and lowercased; `message` 10–2000 characters.
+- `propertyId` must reference a published, non-deleted property. Otherwise the API returns `404 PROPERTY_NOT_FOUND`. `propertyReference` is free text (max 120).
+- `source` is one of `PROPERTY_PAGE`, `CONTACT_PAGE`, `HOMEPAGE_CTA`, `WHATSAPP`, `PHONE`, `WALK_IN`, `REFERRAL`, `OTHER`.
+- `website` is a honeypot field. Leave it empty. A non-empty value returns `400 SPAM_DETECTED`.
+- Spam protection: per-IP rate limit (`ENQUIRY_RATE_LIMIT_MAX` per `ENQUIRY_RATE_LIMIT_WINDOW_MS`, default 10 per 10 minutes, `429 RATE_LIMITED`), and a duplicate check for the same email or phone + same property (or same contact for a contact-page enquiry) inside `ENQUIRY_DUPLICATE_WINDOW_MINUTES` (default 10, `409 DUPLICATE_ENQUIRY`).
+- The API stores a SHA-256 hash of the IP address and the user agent for abuse checks. Neither is returned in responses.
+- The API creates an `ENQUIRY_RECEIVED` notification for each active user whose role can read leads (`leads.read` or `*`). Notification failure never loses the enquiry.
+
+Returns `201`:
+
+```json
+{
+  "success": true,
+  "data": {
+    "id": "uuid",
+    "leadId": "uuid",
+    "propertyId": "uuid or null",
+    "propertyReference": null,
+    "source": "PROPERTY_PAGE",
+    "status": "NEW",
+    "name": "Asha Buyer",
+    "email": "asha@example.com",
+    "phone": "9876543210",
+    "message": "Please share the price, approvals and site visit details.",
+    "createdAt": "2026-06-01T10:00:00.000Z"
+  },
+  "meta": { "requestId": "…", "timestamp": "…" }
+}
+```
+
+Audit entry: `enquiry.created`.
+
+#### `GET /api/v1/users/me/enquiries`
+
+Requires a Bearer token. Lists the caller's enquiries, newest first, with `property` (published property summary or `null`) and `lead` (`id`, `status`, `priority`, `assignedAgent`). Query: `page` (default 1), `limit` (1–50, default 12). Returns an array with `meta.pagination`.
+
+#### Admin enquiry endpoints
+
+| Method | Path | Permission | Notes |
+| --- | --- | --- | --- |
+| `GET` | `/api/v1/admin/enquiries` | `leads.read` | Query: `q` (multi-word, matches name, email, phone, message, property reference, property title), `status`, `source`, `propertyId`, `from`, `to`, `page` (default 1), `limit` (1–100, default 20). Newest first. Returns enquiry summaries with `property` and `lead`. |
+| `GET` | `/api/v1/admin/enquiries/:id` | `leads.read` | Returns the full enquiry: contact details, `property`, `user` and `lead` with `activities` (newest first). Missing id returns `404 ENQUIRY_NOT_FOUND`. |
+| `POST` | `/api/v1/admin/enquiries/:id/assign` | `leads.assign` | Body `{ "agentId": "uuid or null", "priority": "LOW|MEDIUM|HIGH|URGENT (optional)" }`. `agentId` must be an active, non-deleted user with the `agent` role; otherwise `400 INVALID_AGENT`. `null` unassigns the lead. Records an `ASSIGNMENT` activity. Setting an agent creates an `ENQUIRY_ASSIGNED` notification for that agent. Audit entry: `lead.assigned`. Returns the updated lead detail. |
+
+#### Admin lead endpoints
+
+A lead summary has `id`, `enquiryId`, `propertyId`, `property`, `status`, `priority`, `assignedAgent` / `assignedBy` (`{ id, name, email }` or `null`), `assignedAt`, `convertedAt`, `closedAt`, `createdAt` and `updatedAt`. A lead detail adds `enquiry` (contact block) and `activities` (`id`, `leadId`, `actor`, `type`, `note`, `dueAt`, `completedAt`, `createdAt`), newest first.
+
+| Method | Path | Permission | Notes |
+| --- | --- | --- | --- |
+| `GET` | `/api/v1/admin/leads` | `leads.read` | Query: `q` (multi-word across customer contact, message and property title), `status`, `priority`, `propertyId`, `assignedAgentId`, `unassigned=true|false`, `from`, `to`, `page` (default 1), `limit` (1–100, default 20). `assignedAgentId` with `unassigned=true` returns `422`. Newest first. |
+| `GET` | `/api/v1/admin/leads/:id` | `leads.read` | Full lead detail. Missing id returns `404 LEAD_NOT_FOUND`. |
+| `PATCH` | `/api/v1/admin/leads/:id/status` | `leads.update` | Body `{ "status": "CONTACTED", "note": "optional text" }`. Applies a status change, copies the status to the enquiry, records a `STATUS_CHANGE` activity and audit entry `lead.status_changed`. Returns the lead detail. |
+| `POST` | `/api/v1/admin/leads/:id/activities` | `leads.update` | Body `{ "type": "CALL", "note": "…", "dueAt": "ISO date (optional)", "completedAt": "ISO date (optional)" }`. Returns the created activity with `201`. Audit entry: `lead.activity_added`. |
+
+Allowed lead status changes (all other changes, including the same status, return `409 INVALID_STATUS_TRANSITION`):
+
+| From | Allowed next statuses |
+| --- | --- |
+| `NEW` | `CONTACTED`, `FOLLOW_UP`, `CLOSED` |
+| `CONTACTED` | `FOLLOW_UP`, `INTERESTED`, `CONVERTED`, `CLOSED` |
+| `FOLLOW_UP` | `CONTACTED`, `INTERESTED`, `CONVERTED`, `CLOSED` |
+| `INTERESTED` | `FOLLOW_UP`, `CONVERTED`, `CLOSED` |
+| `CONVERTED` | `CLOSED` |
+| `CLOSED` | `CONTACTED`, `FOLLOW_UP`, `INTERESTED` |
+
+Status timestamps: `convertedAt` is set the first time the lead becomes `CONVERTED` and is kept after later changes. `closedAt` is set when the lead becomes `CLOSED` and cleared when the lead is reopened. A status change without `note` stores `Status changed from <old> to <new>` as the activity note.
+
+Activity types that staff may add: `NOTE`, `CALL`, `EMAIL`, `WHATSAPP`, `MEETING`, `SITE_VISIT`, `FOLLOW_UP`. `STATUS_CHANGE` and `ASSIGNMENT` are system generated. An activity needs a `note`, `dueAt` or `completedAt`. `NOTE` needs a `note`. `FOLLOW_UP` needs a `dueAt`. Notes are max 2000 characters.
+
+#### Agent lead endpoints
+
+Agents only see and update leads assigned to themselves. Another agent's lead returns `404 LEAD_NOT_FOUND`.
+
+| Method | Path | Permission | Notes |
+| --- | --- | --- | --- |
+| `GET` | `/api/v1/agent/leads` | `leads.read.assigned` | Query: `q`, `status`, `priority`, `propertyId`, `from`, `to`, `page` (default 1), `limit` (1–50, default 20). Newest first. |
+| `GET` | `/api/v1/agent/leads/:id` | `leads.read.assigned` | Lead detail for an assigned lead. |
+| `POST` | `/api/v1/agent/leads/:id/activities` | `leads.update.assigned` | Same body and rules as the admin activity endpoint. Returns `201`. |
+
+### Property views and recently viewed
+
+#### `POST /api/v1/properties/:id/views`
+
+Public view tracking. A valid Bearer token is optional; signed-in views are linked to the user. Body is optional:
+
+```json
+{ "visitorId": "anonymous-id-12345", "referrer": "https://example.com/search" }
+```
+
+- `visitorId` is optional, 8–64 characters, letters, numbers, `.`, `_` and `-` only.
+- `referrer` is an optional valid URL (max 1000).
+- The property must be published and not deleted. Otherwise `404 PROPERTY_NOT_FOUND`.
+- The API stores the time, a SHA-256 hash of the IP address, the user agent and the optional visitor fields.
+
+Returns `201`: `{ "recorded": true, "viewedAt": "2026-06-01T10:00:00.000Z" }`.
+
+#### `GET /api/v1/users/me/recently-viewed`
+
+Requires a Bearer token. Query: `limit` (1–24, default 12). Returns the newest view per published property, newest first, without duplicates. Each item is `{ "viewedAt": "…", "property": { … } }` using the public property summary. Archived, sold, rented, draft and deleted properties are left out.
+
+### Notifications
+
+Signed-in users read their own notification inbox. Items have `id`, `type` (`ENQUIRY_RECEIVED`, `ENQUIRY_ASSIGNED`, …), `title`, `message`, `data`, `readAt` and `createdAt`.
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| `GET` | `/api/v1/users/me/notifications` | Query: `unreadOnly=true|false`, `page` (default 1), `limit` (1–50, default 20). Newest first, with `meta.pagination`. `unreadCount` is not returned in meta; use `unreadOnly=true` to filter. |
+| `PATCH` | `/api/v1/users/me/notifications/:id/read` | Marks one notification read. Idempotent. Another user's or unknown id returns `404 NOTIFICATION_NOT_FOUND`. |
+| `POST` | `/api/v1/users/me/notifications/read-all` | Marks every unread notification of the caller read. Returns `{ "updated": 2 }`. |
+
+New enquiries notify active users who can read leads (`ENQUIRY_RECEIVED`). Lead assignment notifies the assigned agent (`ENQUIRY_ASSIGNED`). No push, email or SMS delivery is connected yet.
+
 ## Planned endpoints
 
 These are part of the product contract and will be implemented in the listed sprint. They are **not** available yet.
 
 | Area | Endpoints | Sprint |
 | --- | --- | --- |
-| Users | `GET /users/me/enquiries`, `GET /users/me/recently-viewed`, property view tracking | 5 |
-| Enquiries and leads | `POST /enquiries`, `GET /admin/enquiries`, `GET /admin/enquiries/:id`, `POST /admin/enquiries/:id/assign`, `GET /admin/leads`, `PATCH /admin/leads/:id/status`, `POST /admin/leads/:id/activities`, `GET /agent/leads` | 5 |
-| Admin | `GET /admin/dashboard`, CRUD for users, agents, properties, amenities, media, banners, SEO and settings, `GET /admin/reports`, `GET /admin/audit-logs`, role and permission management. Location and developer management APIs are live at `/locations` and `/developers` since Sprint 4; the `/admin/` screens arrive in Sprint 7. | 7 |
-| Agent | `GET /agent/properties`, `PATCH /agent/properties/:id`, `GET /agent/leads`, `POST /agent/leads/:id/activities`, `GET/PATCH /agent/profile` | 7 |
+| Admin | `GET /admin/dashboard`, CRUD for users, agents, properties, amenities, media, banners, SEO and settings, `GET /admin/reports`, `GET /admin/audit-logs`, role and permission management. Location and developer management APIs are live at `/locations` and `/developers` since Sprint 4. Enquiry and lead APIs are live since Sprint 5. The `/admin/` screens arrive in Sprint 7. | 7 |
+| Agent | `GET /agent/properties`, `PATCH /agent/properties/:id`, `GET /agent/profile`, `PATCH /agent/profile`. Lead endpoints (`GET /agent/leads`, `GET /agent/leads/:id`, `POST /agent/leads/:id/activities`) are live since Sprint 5. | 7 |
 | SEO | `GET /sitemap.xml`, `GET /robots.txt` (served by the web/SSR layer with data from the API) | 6 |
 | Blog | Not part of this API. The React blog reads the headless WordPress REST API at `cms.landsadda.com` through a server-side adapter. | 7 |
 
@@ -774,8 +911,9 @@ These are part of the product contract and will be implemented in the listed spr
 - Media modules: `apps/api/src/modules/media/` (routes, service, Prisma repository, Cloudinary storage adapter)
 - Engagement modules: `apps/api/src/modules/favorites/`, `apps/api/src/modules/saved-searches/`
 - Location, developer and search modules: `apps/api/src/modules/locations/`, `apps/api/src/modules/developers/`, `apps/api/src/modules/search/`
+- Enquiry, lead, view and notification modules: `apps/api/src/modules/leads/`, `apps/api/src/modules/views/`, `apps/api/src/modules/notifications/`
 - Auth middleware: `apps/api/src/middleware/authenticate.ts`
 - Error handling: `apps/api/src/middleware/error-handler.ts`
 - Shared contracts: `packages/shared-types/src/index.ts`
 - Shared validation: `packages/validation/src/index.ts`
-- Tests: `apps/api/tests/health.test.ts`, `apps/api/tests/auth.test.ts`, `apps/api/tests/otp.test.ts`, `apps/api/tests/properties.test.ts`, `apps/api/tests/properties.repository.test.ts`, `apps/api/tests/properties.repository.mysql.test.ts`, `apps/api/tests/media.test.ts`, `apps/api/tests/favorites.test.ts`, `apps/api/tests/saved-searches.test.ts`, `apps/api/tests/engagement.repository.test.ts`, `apps/api/tests/cloudinary.storage.test.ts`, `apps/api/tests/locations.test.ts`, `apps/api/tests/developers.test.ts`, `apps/api/tests/search.test.ts`, `apps/api/tests/taxonomy.repository.test.ts`
+- Tests: `apps/api/tests/health.test.ts`, `apps/api/tests/auth.test.ts`, `apps/api/tests/otp.test.ts`, `apps/api/tests/properties.test.ts`, `apps/api/tests/properties.repository.test.ts`, `apps/api/tests/properties.repository.mysql.test.ts`, `apps/api/tests/media.test.ts`, `apps/api/tests/favorites.test.ts`, `apps/api/tests/saved-searches.test.ts`, `apps/api/tests/engagement.repository.test.ts`, `apps/api/tests/cloudinary.storage.test.ts`, `apps/api/tests/locations.test.ts`, `apps/api/tests/developers.test.ts`, `apps/api/tests/search.test.ts`, `apps/api/tests/taxonomy.repository.test.ts`, `apps/api/tests/leads.test.ts`, `apps/api/tests/leads.repository.test.ts`

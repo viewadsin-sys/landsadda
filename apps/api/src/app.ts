@@ -4,9 +4,9 @@ import helmet from 'helmet';
 import { SERVICE_NAME, SERVICE_VERSION } from './config/app-info';
 import { env } from './config/env';
 import { prisma } from './lib/prisma';
-import { createAuthenticate } from './middleware/authenticate';
+import { createAuthenticate, createOptionalAuthenticate } from './middleware/authenticate';
 import { errorHandler, notFoundHandler } from './middleware/error-handler';
-import { apiRateLimiter, createAuthRateLimiter } from './middleware/rate-limit';
+import { apiRateLimiter, createAuthRateLimiter, createEnquiryRateLimiter } from './middleware/rate-limit';
 import { requestContext, requestLogger } from './middleware/request-context';
 import { createPrismaAuthRepository } from './modules/auth/auth.repository';
 import { createAuthRouter } from './modules/auth/auth.routes';
@@ -21,6 +21,17 @@ import { createFavoritesRouter } from './modules/favorites/favorites.routes';
 import { createFavoriteService } from './modules/favorites/favorites.service';
 import type { FavoriteService } from './modules/favorites/favorites.types';
 import { createHealthRouter } from './modules/health/health.routes';
+import {
+  createAdminEnquiriesRouter,
+  createEnquiriesRouter,
+  createUserEnquiriesRouter,
+} from './modules/leads/enquiries.routes';
+import { createPrismaEnquiryRepository } from './modules/leads/enquiries.repository';
+import { createEnquiryService } from './modules/leads/enquiries.service';
+import { createPrismaLeadRepository } from './modules/leads/leads.repository';
+import { createAdminLeadsRouter, createAgentLeadsRouter } from './modules/leads/leads.routes';
+import { createLeadService } from './modules/leads/leads.service';
+import type { EnquiryService, LeadService } from './modules/leads/leads.types';
 import { createPrismaLocationRepository } from './modules/locations/locations.repository';
 import { createLocationsRouter } from './modules/locations/locations.routes';
 import { createLocationService } from './modules/locations/locations.service';
@@ -32,6 +43,10 @@ import { createPrismaMediaRepository } from './modules/media/media.repository';
 import { createMediaRouter } from './modules/media/media.routes';
 import { createMediaService } from './modules/media/media.service';
 import type { MediaService } from './modules/media/media.types';
+import { createPrismaNotificationRepository } from './modules/notifications/notifications.repository';
+import { createNotificationsRouter } from './modules/notifications/notifications.routes';
+import { createNotificationService } from './modules/notifications/notifications.service';
+import type { NotificationService } from './modules/notifications/notifications.types';
 import { createPrismaPropertyRepository } from './modules/properties/properties.repository';
 import { createPropertiesRouter } from './modules/properties/properties.routes';
 import { createPropertyService } from './modules/properties/properties.service';
@@ -45,6 +60,10 @@ import { createSearchRouter } from './modules/search/search.routes';
 import { createSearchService } from './modules/search/search.service';
 import type { SearchService } from './modules/search/search.types';
 import { createUsersRouter } from './modules/users/users.routes';
+import { createPrismaViewRepository } from './modules/views/views.repository';
+import { createPropertyViewsRouter, createRecentlyViewedRouter } from './modules/views/views.routes';
+import { createViewService } from './modules/views/views.service';
+import type { ViewService } from './modules/views/views.types';
 import { AppError } from './utils/app-error';
 import { sendSuccess } from './utils/api-response';
 
@@ -67,6 +86,16 @@ export interface CreateAppOptions {
   developerService?: DeveloperService;
   /** Override the search service in tests. */
   searchService?: SearchService;
+  /** Override the enquiry service in tests. */
+  enquiryService?: EnquiryService;
+  /** Override the lead service in tests. */
+  leadService?: LeadService;
+  /** Override the property view service in tests. */
+  viewService?: ViewService;
+  /** Override the notification service in tests. */
+  notificationService?: NotificationService;
+  /** Override the enquiry form rate limiter in tests. */
+  enquiryRateLimiter?: import('express').RequestHandler;
 }
 
 /** Builds the default identity service wired to MySQL through Prisma. */
@@ -161,7 +190,25 @@ export function createApp(options: CreateAppOptions = {}): Express {
     createDeveloperService({ repository: createPrismaDeveloperRepository(prisma) });
   const searchService =
     options.searchService ?? createSearchService({ propertyRepository, locationRepository });
+  const enquiryService =
+    options.enquiryService ??
+    createEnquiryService({
+      repository: createPrismaEnquiryRepository(prisma),
+      propertyRepository,
+      duplicateWindowMinutes: env.ENQUIRY_DUPLICATE_WINDOW_MINUTES,
+    });
+  const leadService =
+    options.leadService ??
+    createLeadService({ repository: createPrismaLeadRepository(prisma) });
+  const viewService =
+    options.viewService ??
+    createViewService({ repository: createPrismaViewRepository(prisma), propertyRepository });
+  const notificationService =
+    options.notificationService ??
+    createNotificationService({ repository: createPrismaNotificationRepository(prisma) });
   const authenticate = createAuthenticate(authService);
+  const optionalAuthenticate = createOptionalAuthenticate(authService);
+  const enquiryRateLimiter = options.enquiryRateLimiter ?? createEnquiryRateLimiter();
 
   // Versioned public health endpoints.
   app.use(`${env.API_PREFIX}/health`, healthRouter);
@@ -181,12 +228,42 @@ export function createApp(options: CreateAppOptions = {}): Express {
     `${env.API_PREFIX}/users/me/saved-searches`,
     createSavedSearchesRouter(savedSearchService, { authenticate }),
   );
+  app.use(
+    `${env.API_PREFIX}/users/me/enquiries`,
+    createUserEnquiriesRouter(enquiryService, leadService, { authenticate }),
+  );
+  app.use(
+    `${env.API_PREFIX}/users/me/recently-viewed`,
+    createRecentlyViewedRouter(viewService, { authenticate }),
+  );
+  app.use(
+    `${env.API_PREFIX}/users/me/notifications`,
+    createNotificationsRouter(notificationService, { authenticate }),
+  );
+  app.use(
+    `${env.API_PREFIX}/enquiries`,
+    createEnquiriesRouter(enquiryService, leadService, {
+      authenticate,
+      optionalAuthenticate,
+      rateLimiter: enquiryRateLimiter,
+    }),
+  );
+  app.use(
+    `${env.API_PREFIX}/admin/enquiries`,
+    createAdminEnquiriesRouter(enquiryService, leadService, { authenticate }),
+  );
+  app.use(`${env.API_PREFIX}/admin/leads`, createAdminLeadsRouter(leadService, { authenticate }));
+  app.use(`${env.API_PREFIX}/agent/leads`, createAgentLeadsRouter(leadService, { authenticate }));
   app.use(`${env.API_PREFIX}/roles`, createRolesRouter(authService, { authenticate }));
   app.use(`${env.API_PREFIX}/locations`, createLocationsRouter(locationService, { authenticate }));
   app.use(`${env.API_PREFIX}/developers`, createDevelopersRouter(developerService, { authenticate }));
   app.use(`${env.API_PREFIX}/search`, createSearchRouter(searchService));
-  // Media routes share the /properties prefix and must be mounted before the
-  // property router so /properties/:id/documents is not read as a slug.
+  // View and media routes share the /properties prefix and must be mounted before
+  // the property router so /properties/:id/documents is not read as a slug.
+  app.use(
+    `${env.API_PREFIX}/properties`,
+    createPropertyViewsRouter(viewService, { optionalAuthenticate }),
+  );
   app.use(`${env.API_PREFIX}/properties`, createMediaRouter(mediaService, { authenticate }));
   app.use(
     `${env.API_PREFIX}/properties`,
